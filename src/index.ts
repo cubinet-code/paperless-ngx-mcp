@@ -84,7 +84,7 @@ if (!resolvedBaseUrl) {
 
 if (maxSessions || sessionIdleMinutes || process.env.PAPERLESS_MAX_SESSIONS || process.env.PAPERLESS_SESSION_IDLE_MINUTES) {
   console.error(
-    "Note: --maxSessions / --sessionIdleMinutes (PAPERLESS_MAX_SESSIONS / PAPERLESS_SESSION_IDLE_MINUTES) are ignored: HTTP mode is stateless and keeps no sessions."
+    "Note: --maxSessions / --sessionIdleMinutes (PAPERLESS_MAX_SESSIONS / PAPERLESS_SESSION_IDLE_MINUTES) are ignored: HTTP session limits are fixed (10 per token, 100 in all, ended after 30 idle minutes)."
   );
 }
 

@@ -1,11 +1,13 @@
 import { test, describe, before, after } from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import express from "express";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { McpServer, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import { createHttpApp, type HttpApp } from "./httpApp";
+import { createLegacySessions } from "./httpSessions";
 
 const INIT_BODY = {
   jsonrpc: "2.0",
@@ -37,7 +39,7 @@ async function fakePaperless() {
   return { server, seen, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-describe("createHttpApp — authenticated, stateless", () => {
+describe("createHttpApp — authenticated", () => {
   let paperless: Awaited<ReturnType<typeof fakePaperless>>;
   let httpApp: HttpApp;
   let server: Server;
@@ -128,7 +130,9 @@ describe("createHttpApp — authenticated, stateless", () => {
     const initBody = await rpc(init);
     assert.equal(initBody.result.serverInfo.name, "paperless-ngx");
     assert.deepEqual(initBody.result.capabilities.tools, { listChanged: false });
-    assert.equal(init.headers.get("mcp-session-id"), null, "stateless: no session");
+    assert.match(init.headers.get("mcp-session-id") ?? "", /^[0-9a-f-]{36}$/, "a 2025-era initialize opens a session");
+
+    // A 2025-era call without a session id is still served statelessly.
 
     const call = await post(
       { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_tags", arguments: { page_size: 1 } } },
@@ -160,9 +164,82 @@ describe("createHttpApp — authenticated, stateless", () => {
     assert.equal(res.status, 413);
   });
 
-  test("session operations and the removed SSE endpoints are not served", async () => {
-    const get = await fetch(`${url}/mcp`, { headers: { Authorization: "Bearer good-alice", Accept: "text/event-stream" } });
-    assert.equal(get.status, 405);
+  /** Opens a 2025-era session and returns its id. */
+  const openSession = async (token: string) => {
+    const res = await post(INIT_BODY, { Authorization: `Bearer ${token}` });
+    assert.equal(res.status, 200);
+    await res.text();
+    const id = res.headers.get("mcp-session-id");
+    assert.ok(id, "initialize answered with a session id");
+    return id;
+  };
+  const PING = { jsonrpc: "2.0", id: 9, method: "ping" };
+  const UNKNOWN = { error: "Unknown session" };
+
+  test("unknown session id is 404", async () => {
+    const res = await post(PING, { Authorization: "Bearer good-alice", "Mcp-Session-Id": randomUUID() });
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), UNKNOWN);
+  });
+
+  test("a session can't be used with another token", async () => {
+    const id = await openSession("good-alice");
+    for (const method of ["POST", "GET", "DELETE"]) {
+      const res =
+        method === "POST"
+          ? await post(PING, { Authorization: "Bearer good-bob", "Mcp-Session-Id": id })
+          : await fetch(`${url}/mcp`, {
+              method,
+              headers: { Authorization: "Bearer good-bob", "Mcp-Session-Id": id, Accept: "text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
+            });
+      assert.equal(res.status, 404, method);
+      assert.deepEqual(await res.json(), UNKNOWN, "same answer as an unknown id");
+    }
+    const own = await post(PING, { Authorization: "Bearer good-alice", "Mcp-Session-Id": id });
+    assert.equal(own.status, 200, "the owner's session survives the probe");
+    assert.deepEqual((await rpc(own)).result, {});
+  });
+
+  test("per-token session cap evicts the oldest", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 11; i++) ids.push(await openSession("good-carol"));
+    const oldest = await post(PING, { Authorization: "Bearer good-carol", "Mcp-Session-Id": ids[0] });
+    assert.equal(oldest.status, 404);
+    assert.deepEqual(await oldest.json(), UNKNOWN);
+    for (const id of [ids[1], ids[10]]) {
+      const res = await post(PING, { Authorization: "Bearer good-carol", "Mcp-Session-Id": id });
+      assert.equal(res.status, 200);
+      await res.text();
+    }
+  });
+
+  test("GET and DELETE work within a session", async () => {
+    const id = await openSession("good-alice");
+    const headers = { Authorization: "Bearer good-alice", "Mcp-Session-Id": id, "MCP-Protocol-Version": "2025-06-18" };
+    const abort = new AbortController();
+    const get = await fetch(`${url}/mcp`, { headers: { ...headers, Accept: "text/event-stream" }, signal: abort.signal });
+    assert.equal(get.status, 200);
+    assert.match(get.headers.get("content-type") ?? "", /text\/event-stream/);
+    abort.abort();
+    const del = await fetch(`${url}/mcp`, { method: "DELETE", headers });
+    assert.equal(del.status, 200);
+    const after = await post(PING, { Authorization: "Bearer good-alice", "Mcp-Session-Id": id });
+    assert.equal(after.status, 404);
+    assert.deepEqual(await after.json(), UNKNOWN, "DELETE removed the session");
+  });
+
+  test("the body limit applies within a session", async () => {
+    const id = await openSession("good-alice");
+    const res = await post({ ...PING, padding: "x".repeat(128 * 1024) }, { Authorization: "Bearer good-alice", "Mcp-Session-Id": id });
+    assert.equal(res.status, 413);
+  });
+
+  test("session operations without a session and the removed SSE endpoints are not served", async () => {
+    for (const method of ["GET", "DELETE"]) {
+      const res = await fetch(`${url}/mcp`, { method, headers: { Authorization: "Bearer good-alice", Accept: "text/event-stream" } });
+      assert.equal(res.status, 404, method);
+      assert.deepEqual(await res.json(), UNKNOWN);
+    }
     for (const path of ["/sse", "/messages"]) {
       const res = await fetch(`${url}${path}`, { method: path === "/sse" ? "GET" : "POST" });
       assert.equal(res.status, 404, path);
@@ -171,12 +248,17 @@ describe("createHttpApp — authenticated, stateless", () => {
 });
 
 /**
- * A 2026-era client over HTTP: the token on each request reaches the MCP
- * server factory as its hash, and an approval given under one token is no
- * good under another.
+ * A client over HTTP: the token on each request reaches the MCP server
+ * factory as its hash, and an approval given under one token is no good under
+ * another. 2026-era clients are served statelessly; 2025-era clients get a
+ * session, which carries the approval prompt.
  */
-describe("createHttpApp — approvals are bound to the caller's token", () => {
-  async function run(tokenForRound: (round: number) => string) {
+describe("createHttpApp — approvals over HTTP", () => {
+  async function run(
+    tokenForRound: (round: number) => string,
+    era: "modern" | "legacy" = "modern",
+    { refuseGet = false } = {}
+  ) {
     const writes: string[] = [];
     const paperlessApp = express();
     paperlessApp.use((req, res) => {
@@ -196,7 +278,10 @@ describe("createHttpApp — approvals are bound to the caller's token", () => {
     let round = 0;
     const client = new Client(
       { name: "http-approval-test", version: "0" },
-      { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: "2026-07-28" } } }
+      {
+        capabilities: { elicitation: { form: {} } },
+        ...(era === "modern" && { versionNegotiation: { mode: { pin: "2026-07-28" } } }),
+      }
     );
     client.setRequestHandler("elicitation/create", async (request) => {
       prompts.push((request.params as { message: string }).message);
@@ -206,19 +291,25 @@ describe("createHttpApp — approvals are bound to the caller's token", () => {
       new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`),
       {
         fetch: (url, init) => {
+          // A server that offers no GET stream answers 405; the client then goes without.
+          if (refuseGet && init?.method === "GET") return Promise.resolve(new Response(null, { status: 405 }));
           const isCall = typeof init?.body === "string" && init.body.includes('"tools/call"');
           const token = isCall ? tokenForRound(round++) : "good-alice";
           const headers = new Headers(init?.headers);
           headers.set("Authorization", `Bearer ${token}`);
-          return fetch(url, { ...init, headers });
+          return fetch(url, { ...init, headers }).then((res) => {
+            sessionIds.push(res.headers.get("mcp-session-id"));
+            return res;
+          });
         },
       }
     );
+    const sessionIds: (string | null)[] = [];
     try {
       await client.connect(transport);
-      assert.equal(client.getProtocolEra(), "modern");
+      assert.equal(client.getProtocolEra(), era);
       const result = (await client.callTool({ name: "create_share_link", arguments: { document: 7 } })) as CallToolResult;
-      return { result, prompts, writes, rounds: round };
+      return { result, prompts, writes, rounds: round, sessionIds, transportSessionId: transport.sessionId };
     } finally {
       await client.close();
       await httpApp.shutdown();
@@ -240,6 +331,103 @@ describe("createHttpApp — approvals are bound to the caller's token", () => {
     assert.equal(prompts.length, 2, "alice's approval is not bob's");
     assert.equal(rounds, 3);
     assert.deepEqual(writes, ["POST /api/share_links/ Token good-bob"]);
+  });
+
+  test("2026-era request is still served statelessly", async () => {
+    const { sessionIds } = await run(() => "good-alice");
+    assert.ok(sessionIds.length >= 2);
+    assert.deepEqual(sessionIds.filter((id) => id !== null), [], "no Mcp-Session-Id in any answer");
+  });
+
+  test("2025 client gets an approval prompt over HTTP and the tool runs after accept", async () => {
+    const { result, prompts, writes, transportSessionId } = await run(() => "good-alice", "legacy");
+    assert.ok(transportSessionId, "the 2025-era client got a session");
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /Tax return 2025/);
+    assert.deepEqual(writes, ["POST /api/share_links/ Token good-alice"]);
+  });
+
+  test("the 2025 approval prompt rides the call's own response, not the GET stream", async () => {
+    const { result, prompts, writes } = await run(() => "good-alice", "legacy", { refuseGet: true });
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(writes, ["POST /api/share_links/ Token good-alice"]);
+  });
+});
+
+describe("createLegacySessions", () => {
+  const auth = (hash: string): AuthInfo => ({ token: hash, clientId: hash, scopes: [], extra: { tokenHash: hash } });
+  const send = async (
+    sessions: ReturnType<typeof createLegacySessions>,
+    body: unknown,
+    who: AuthInfo,
+    id?: string,
+    accept = "application/json, text/event-stream"
+  ) => {
+    const res = await sessions.handle(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: accept,
+          "MCP-Protocol-Version": "2025-06-18",
+          ...(id && { "Mcp-Session-Id": id }),
+        },
+        body: JSON.stringify(body),
+      }),
+      who
+    );
+    await res.text();
+    return res;
+  };
+
+  test("evicted, swept and shut-down sessions close their servers", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+    const closed: string[] = [];
+    let n = 0;
+    const sessions = createLegacySessions({
+      factory: () => {
+        const name = `s${n++}`;
+        const server = new McpServer({ name, version: "0" });
+        const close = server.close.bind(server);
+        server.close = async () => {
+          closed.push(name);
+          await close();
+        };
+        return server;
+      },
+      maxSessions: 2,
+      idleMs: 5 * 60_000,
+    });
+    const open = async (who: AuthInfo) => (await send(sessions, INIT_BODY, who)).headers.get("mcp-session-id")!;
+    const ping = (id: string, who: AuthInfo) => send(sessions, { jsonrpc: "2.0", id: 2, method: "ping" }, who, id);
+
+    const refused = await send(sessions, INIT_BODY, auth("a"), undefined, "application/json");
+    assert.equal(refused.status, 406);
+    assert.deepEqual(closed, ["s0"], "a refused initialize doesn't leave its server behind");
+    closed.length = 0;
+    n = 0;
+
+    const s0 = await open(auth("a"));
+    t.mock.timers.tick(1000);
+    const s1 = await open(auth("b"));
+    t.mock.timers.tick(1000);
+    assert.equal((await ping(s0, auth("a"))).status, 200);
+    t.mock.timers.tick(1000);
+    await open(auth("c"));
+    assert.deepEqual(closed, ["s1"], "over the cap, the idle-oldest session goes");
+    assert.equal((await ping(s1, auth("b"))).status, 404);
+
+    t.mock.timers.tick(4 * 60_000);
+    await open(auth("d"));
+    assert.deepEqual(closed, ["s1", "s0"], "s0 was idle-oldest again");
+    t.mock.timers.tick(2 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, ["s1", "s0", "s2"], "the sweep ends sessions idle past idleMs");
+
+    await sessions.close();
+    assert.deepEqual(closed, ["s1", "s0", "s2", "s3"]);
   });
 });
 

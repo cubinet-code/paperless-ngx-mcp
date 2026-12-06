@@ -111,6 +111,40 @@ describe("HTTP mode (e2e) — per-client Paperless tokens", () => {
     assert.equal(status, 403);
   });
 
+  test("a 2025-era session serves its own token and nobody else's", async () => {
+    const headers = (authorization: string, sessionId?: string) => ({
+      Authorization: authorization,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2025-06-18",
+      ...(sessionId && { "Mcp-Session-Id": sessionId }),
+    });
+    const init = await fetch(url, {
+      method: "POST",
+      headers: headers(`Bearer ${adminToken}`),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } },
+      }),
+    });
+    await init.text();
+    const sessionId = init.headers.get("mcp-session-id");
+    assert.ok(sessionId);
+    const listTags = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_tags", arguments: {} } });
+
+    const own = await fetch(url, { method: "POST", headers: headers(`Bearer ${adminToken}`, sessionId), body: listTags });
+    assert.equal(own.status, 200);
+    const text = await own.text();
+    const body = JSON.parse(text.split("\n").find((l) => l.startsWith("data: "))!.slice(6));
+    assert.equal(body.result.isError, undefined, JSON.stringify(body));
+
+    const other = await fetch(url, { method: "POST", headers: headers(`Token ${noPermToken}`, sessionId), body: listTags });
+    assert.equal(other.status, 404);
+    assert.deepEqual(await other.json(), { error: "Unknown session" });
+  });
+
   test("a server file path is refused even for an admin", async () => {
     const { body } = await callTool(`Bearer ${adminToken}`, "post_document", { file: "/etc/hosts", filename: "hosts.pdf" });
     assert.equal(body.result.isError, true);
