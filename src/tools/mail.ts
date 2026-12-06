@@ -4,6 +4,7 @@ import { PaperlessAPI } from "../api/PaperlessAPI";
 import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
 import { approvalConfirmField, quoteDestination } from "./utils/approvalSummary";
+import { isLocalOrPrivateHost } from "./utils/hostAddress";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
@@ -64,8 +65,13 @@ interface MailAccountTarget {
   name?: string;
   imap_server?: string;
   imap_port?: number;
+  imap_security?: number;
   username?: string;
 }
+
+const NEEDS_PASSWORD =
+  "Changing the mail server or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
+const UNENCRYPTED_REFUSED = "Unencrypted IMAP is only allowed to localhost or a private IP address; use SSL or STARTTLS.";
 
 /** What a prompt about a mail account shows: where Paperless logs in, and as whom. Never the password. */
 const describeMailAccount = (account: MailAccountTarget) => [
@@ -74,6 +80,20 @@ const describeMailAccount = (account: MailAccountTarget) => [
 
 /** Paperless returns the password masked; an all-asterisk value sent back keeps the stored one. */
 const isMaskedPassword = (value: string) => /^\*+$/.test(value);
+
+const isRealPassword = (value: string | undefined) => !!value && !isMaskedPassword(value);
+
+/** Whether `data` points the account's login somewhere other than where `stored` has it. */
+const redirectsLogin = (data: MailAccountTarget, stored: MailAccountTarget) =>
+  (data.imap_server !== undefined && data.imap_server !== stored.imap_server) ||
+  (data.imap_port !== undefined && data.imap_port !== stored.imap_port) ||
+  (data.imap_security !== undefined && data.imap_security !== stored.imap_security) ||
+  (data.username !== undefined && data.username !== stored.username);
+
+/** imap_security 1 sends the password unencrypted, which is only acceptable on a local or private network. */
+function refuseUnencryptedPublicHost(security: number | undefined, host: string | undefined) {
+  if (security === 1 && !isLocalOrPrivateHost(host ?? "")) throw new Error(UNENCRYPTED_REFUSED);
+}
 
 export function registerMailTools(
   server: McpServer,
@@ -114,12 +134,13 @@ export function registerMailTools(
   server.registerTool(
     "create_mail_account",
     {
-      description: "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account.",
+      description: "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account. imap_security 1 (no encryption) is only allowed to localhost or a private IP address.",
       inputSchema: z.object({ ...mailAccountFields, confirm: approvalConfirmField }),
       annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...account } = args;
+      refuseUnencryptedPublicHost(account.imap_security, account.imap_server);
       const verdict = await approval(ctx, {
         tool: "create_mail_account",
         args,
@@ -139,7 +160,7 @@ export function registerMailTools(
   server.registerTool(
     "update_mail_account",
     {
-      description: "Update fields on ONE mail account (PATCH — only fields you supply are changed). Omit password to keep the stored one.",
+      description: "Update fields on ONE mail account (PATCH — only fields you supply are changed). Omit password to keep the stored one. Changing the server, port, security or username needs the account's password in the same call, so a stored password can't be sent to another server. imap_security 1 (no encryption) is only allowed to localhost or a private IP address.",
       inputSchema: z.object({
         id: z.number(),
         ...z.object(mailAccountFields).partial().shape,
@@ -151,14 +172,16 @@ export function registerMailTools(
       const { id, confirm, ...data } = args;
       // Where Paperless logs in and as whom: changing any of it asks first.
       const newPassword = data.password !== undefined && !isMaskedPassword(data.password);
-      if (newPassword || data.imap_server !== undefined || data.imap_port !== undefined || data.username !== undefined) {
-        const stored = await api.request<MailAccountTarget>(`/mail_accounts/${id}/`);
-        const changed =
-          newPassword ||
-          (data.imap_server !== undefined && data.imap_server !== stored.imap_server) ||
-          (data.imap_port !== undefined && data.imap_port !== stored.imap_port) ||
-          (data.username !== undefined && data.username !== stored.username);
-        if (changed) {
+      const loginTouched =
+        data.imap_server !== undefined || data.imap_port !== undefined || data.imap_security !== undefined || data.username !== undefined;
+      if (newPassword || loginTouched) {
+        const stored = await api.request<MailAccountTarget & { name?: string }>(`/mail_accounts/${id}/`);
+        // Refusals come before the prompt: a stored password never goes to a changed login unasked-for.
+        if (redirectsLogin(data, stored) && !isRealPassword(data.password)) throw new Error(NEEDS_PASSWORD);
+        if (data.imap_security !== undefined || data.imap_server !== undefined) {
+          refuseUnencryptedPublicHost(data.imap_security ?? stored.imap_security, data.imap_server ?? stored.imap_server);
+        }
+        if (newPassword || redirectsLogin(data, stored)) {
           const verdict = await approval(ctx, {
             tool: "update_mail_account",
             args,
@@ -200,7 +223,7 @@ export function registerMailTools(
   server.registerTool(
     "test_mail_account",
     {
-      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). Note: Paperless answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
+      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). With `id`, a different server, port, security or username needs the real password, not the mask. imap_security 1 (no encryption) is only allowed to localhost or a private IP address. Note: Paperless answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
       inputSchema: z.object({
         id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
         ...mailAccountFields,
@@ -208,6 +231,12 @@ export function registerMailTools(
       annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args) => {
+      refuseUnencryptedPublicHost(args.imap_security, args.imap_server);
+      // With an id, Paperless swaps a masked password for the stored one: only for the stored login.
+      if (args.id !== undefined) {
+        const stored = await api.request<MailAccountTarget>(`/mail_accounts/${args.id}/`);
+        if (redirectsLogin(args, stored) && !isRealPassword(args.password)) throw new Error(NEEDS_PASSWORD);
+      }
       const response = await api.request("/mail_accounts/test/", {
         method: "POST",
         body: JSON.stringify(args),

@@ -41,11 +41,59 @@ describe("mail accounts & rules (e2e)", () => {
       id: accountId,
       imap_port: 143,
       imap_security: 3,
+      password: ACCOUNT.password,
     });
     assert.equal(updated.imap_port, 143);
 
     const listed = await harness.callTool<{ results: Array<{ id: number }> }>("list_mail_accounts", {});
     assert.ok(listed.results.some((a) => a.id === accountId));
+  });
+
+  test("changing the server without the password is refused and leaves the stored account unchanged", async () => {
+    await assert.rejects(
+      () => harness.callTool("update_mail_account", { id: accountId, imap_server: "imap.evil.invalid" }),
+      /needs the account's password in the same call/
+    );
+    await assert.rejects(
+      () => harness.callTool("update_mail_account", { id: accountId, imap_server: "imap.evil.invalid", password: "**********" }),
+      /needs the account's password in the same call/
+    );
+    const stored = await harness.callTool<{ imap_server: string }>("get_mail_account", { id: accountId });
+    assert.equal(stored.imap_server, ACCOUNT.imap_server);
+
+    // With the password the same change goes through, and the rest of the account is kept.
+    const moved = await harness.callTool<{ imap_server: string }>("update_mail_account", {
+      id: accountId,
+      imap_server: "imap.moved.invalid",
+      password: ACCOUNT.password,
+    });
+    assert.equal(moved.imap_server, "imap.moved.invalid");
+  });
+
+  test("test_mail_account with an id refuses a different server without the password", async () => {
+    await assert.rejects(
+      () => harness.callTool("test_mail_account", { id: accountId, name: "probe", ...ACCOUNT, imap_server: "imap.evil.invalid", password: "**********" }),
+      /needs the account's password in the same call/
+    );
+  });
+
+  test("unencrypted IMAP to a public host is refused; a private address is stored", async () => {
+    await assert.rejects(
+      () => harness.callTool("create_mail_account", { name: "plain", ...ACCOUNT, imap_security: 1 }),
+      /Unencrypted IMAP is only allowed to localhost or a private IP address/
+    );
+    const created = await harness.callTool<{ id: number; imap_security: number }>("create_mail_account", {
+      name: `e2e-plain-${Date.now()}`,
+      ...ACCOUNT,
+      imap_server: "192.168.1.10",
+      imap_port: 143,
+      imap_security: 1,
+    });
+    try {
+      assert.equal(created.imap_security, 1);
+    } finally {
+      await harness.callTool("delete_mail_account", { id: created.id, confirm: true });
+    }
   });
 
   test("rule CRUD with a fixed correspondent", async () => {
@@ -82,12 +130,11 @@ describe("mail accounts & rules (e2e)", () => {
     );
   });
 
-  test("test_mail_account sends the saved account's id (so the masked password means 'use the stored one')", async () => {
-    // Upstream checks permissions on the account named by id; an unknown id is
-    // refused with 403 — which only happens if the id reaches the wire.
+  test("test_mail_account with an unknown id is refused before anything is tested", async () => {
+    // The stored account is read first (to know whether the login changed); an unknown id is a 404 there.
     await assert.rejects(
       () => harness.callTool("test_mail_account", { id: 99_999_999, name: "probe", ...ACCOUNT, password: "**********" }),
-      /Insufficient permissions|HTTP 403/
+      /HTTP 404|Not found/i
     );
   });
 

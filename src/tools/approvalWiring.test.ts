@@ -382,7 +382,7 @@ const ASKS: Case[] = [
   {
     name: "update_mail_account changing the server",
     tool: "update_mail_account",
-    args: { id: 5, imap_server: "imap.evil.example" },
+    args: { id: 5, imap_server: "imap.evil.example", password: "new-secret" },
     shows: ['"imap.evil.example:993"', '"me@example.com"', '"Inbox"'],
   },
   {
