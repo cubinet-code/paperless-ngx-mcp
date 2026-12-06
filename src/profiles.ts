@@ -140,18 +140,27 @@ export const TOOL_PROFILES: Record<string, Profile> = {
   update_workflow_trigger: "full",
 };
 
-/** The `edit_documents_bulk` methods the `organize` profile allows; every other method needs `full`. */
-export const ORGANIZE_BULK_METHODS: readonly string[] = [
-  "set_correspondent",
-  "set_document_type",
-  "set_storage_path",
-  "add_tag",
-  "remove_tag",
-  "modify_tags",
-  "modify_custom_fields",
-  "rotate",
-  "reprocess",
-];
+/**
+ * The `edit_documents_bulk` methods the `organize` profile allows, each with
+ * the parameters of its own that it may carry. Every other method needs `full`.
+ */
+export const ORGANIZE_BULK_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  set_correspondent: ["correspondent"],
+  set_document_type: ["document_type"],
+  set_storage_path: ["storage_path"],
+  add_tag: ["tag"],
+  remove_tag: ["tag"],
+  modify_tags: ["add_tags", "remove_tags"],
+  modify_custom_fields: ["add_custom_fields", "remove_custom_fields"],
+  rotate: ["degrees"],
+  // remote_ocr: true is refused separately; false only says "use the local engine".
+  reprocess: ["remote_ocr"],
+};
+
+export const ORGANIZE_BULK_METHODS: readonly string[] = Object.keys(ORGANIZE_BULK_FIELDS);
+
+/** `edit_documents_bulk` inputs that choose the documents (or guard the call) rather than the change; allowed with any method. */
+export const BULK_SELECTION_FIELDS: readonly string[] = ["method", "documents", "all", "filters", "excluded_documents", "confirm"];
 
 /** The refusal for something the active profile doesn't allow; names the setting that changes it. */
 export const profileRefusal = (profile: Profile, what: string) =>

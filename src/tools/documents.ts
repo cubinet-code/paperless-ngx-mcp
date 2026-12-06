@@ -4,7 +4,7 @@ import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnha
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { BulkEditParameters, Document } from "../api/types";
 import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
-import { ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
+import { BULK_SELECTION_FIELDS, ORGANIZE_BULK_FIELDS, ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import {
   approvalConfirmField,
@@ -256,6 +256,13 @@ export function registerDocumentTools(
         }
         if (args.method === "reprocess" && args.remote_ocr) {
           throw profileRefusal(profile, "Reprocessing with remote OCR");
+        }
+        // Only the chosen method's own fields may ride along: the guarantee
+        // must not depend on Paperless ignoring stray parameters.
+        const allowed = [...BULK_SELECTION_FIELDS, ...ORGANIZE_BULK_FIELDS[args.method]];
+        const stray = Object.entries(args).find(([field, value]) => value !== undefined && !allowed.includes(field));
+        if (stray) {
+          throw profileRefusal(profile, `Bulk method ${args.method} with the parameter '${stray[0]}'`);
         }
       }
       if (args.method === "delete") requireConfirm(args.confirm);

@@ -67,6 +67,35 @@ describe("tool profiles", () => {
     assert.deepEqual((await toolsOf()).map((t) => t.name).sort(), namesUpTo("full"));
   });
 
+  test("the read and organize tiers are exactly these tools", () => {
+    const tier = (profile: Profile) =>
+      Object.entries(TOOL_PROFILES)
+        .filter(([, min]) => min === profile)
+        .map(([name]) => name)
+        .sort();
+    assert.deepEqual(tier("read"), [
+      "download_document", "download_documents_bulk", "get_correspondent", "get_custom_field", "get_document",
+      "get_document_content", "get_document_history", "get_document_metadata", "get_document_preview",
+      "get_document_suggestions", "get_document_thumbnail", "get_document_type", "get_filing_options",
+      "get_mail_account", "get_mail_rule", "get_next_asn", "get_saved_view", "get_share_link",
+      "get_share_link_bundle", "get_statistics", "get_storage_path", "get_system_status", "get_tag",
+      "get_task_status_counts", "get_task_summary", "get_workflow", "get_workflow_action",
+      "get_workflow_trigger", "list_active_tasks", "list_correspondents", "list_custom_fields",
+      "list_document_notes", "list_document_share_links", "list_document_types", "list_documents",
+      "list_mail_accounts", "list_mail_rules", "list_saved_views", "list_share_link_bundles",
+      "list_share_links", "list_storage_paths", "list_tags", "list_tasks", "list_trash",
+      "list_workflow_actions", "list_workflow_triggers", "list_workflows", "search_autocomplete",
+      "search_documents", "test_storage_path",
+    ]);
+    assert.deepEqual(tier("organize"), [
+      "acknowledge_tasks", "create_correspondent", "create_custom_field", "create_document_note",
+      "create_document_type", "create_saved_view", "create_storage_path", "create_tag", "edit_documents_bulk",
+      "merge_documents_as_versions", "post_document", "restore_from_trash", "update_correspondent",
+      "update_custom_field", "update_document", "update_document_type", "update_document_version",
+      "update_saved_view", "update_storage_path", "update_tag", "upload_document_version",
+    ]);
+  });
+
   test("the spec's placements hold", () => {
     const expect: Record<string, Profile> = {
       get_filing_options: "read",
@@ -157,10 +186,74 @@ describe("organize limits on documents tools", () => {
 
   test("organize allows every method on its list", async () => {
     const { call, writes } = setup("organize");
+    const own: Record<string, Record<string, unknown>> = {
+      set_correspondent: { correspondent: 2 },
+      set_document_type: { document_type: 2 },
+      set_storage_path: { storage_path: 2 },
+      add_tag: { tag: 2 },
+      remove_tag: { tag: 2 },
+      modify_tags: { add_tags: [1] },
+      modify_custom_fields: { remove_custom_fields: [1] },
+      rotate: { degrees: 90 },
+      reprocess: {},
+    };
+    assert.deepEqual(Object.keys(own).sort(), [...ORGANIZE_BULK_METHODS].sort());
     for (const method of ORGANIZE_BULK_METHODS) {
-      await call("edit_documents_bulk", { method, documents: [1], correspondent: 2, document_type: 2, storage_path: 2, tag: 2, add_tags: [1], degrees: 90 });
+      await call("edit_documents_bulk", { method, documents: [1], ...own[method] });
     }
     assert.equal(writes.length, ORGANIZE_BULK_METHODS.length);
+  });
+
+  test("organize refuses fields that belong to other methods, naming the field", async () => {
+    const { call, asked, writes } = setup("organize");
+    const strays: Array<[string, Record<string, unknown>]> = [
+      ["set_permissions", { set_permissions: { view: { users: [1], groups: [] }, change: { users: [], groups: [] } } }],
+      ["owner", { owner: 5 }],
+      ["owner", { owner: null }],
+      ["merge", { merge: true }],
+      ["workflow", { workflow: 3 }],
+      ["password", { password: "x" }],
+      ["update_document", { update_document: true }],
+      ["delete_originals", { delete_originals: true }],
+      ["delete_original", { delete_original: true }],
+      ["pages", { pages: "1" }],
+      ["operations", { operations: [{ page: 1 }] }],
+      ["metadata_document_id", { metadata_document_id: 2 }],
+    ];
+    for (const [field, extra] of strays) {
+      await assert.rejects(
+        call("edit_documents_bulk", { method: "add_tag", documents: [1], tag: 2, ...extra }),
+        (err: Error) => err.message.includes(`'${field}'`) && /PAPERLESS_PROFILE=full/.test(err.message),
+        field
+      );
+    }
+    assert.deepEqual(writes, []);
+    assert.deepEqual(asked, []);
+  });
+
+  test("organize sends only the chosen method's own fields", async () => {
+    const { call, writes } = setup("organize");
+    await call("edit_documents_bulk", { method: "add_tag", documents: [1], tag: 2 });
+    await call("edit_documents_bulk", { method: "modify_tags", documents: [1], excluded_documents: [4], add_tags: [1], remove_tags: [2], confirm: true });
+    await call("edit_documents_bulk", { method: "modify_custom_fields", documents: [1], add_custom_fields: [{ field: 1, value: "x" }], remove_custom_fields: [2] });
+    await call("edit_documents_bulk", { method: "rotate", documents: [1], degrees: 90 });
+    await call("edit_documents_bulk", { method: "reprocess", documents: [1], remote_ocr: false });
+    assert.deepEqual(
+      writes.map((w) => (w as unknown[]).slice(1)),
+      [
+        ["add_tag", { tag: 2 }],
+        ["modify_tags", { add_tags: [1], remove_tags: [2] }],
+        ["modify_custom_fields", { add_custom_fields: { 1: "x" }, remove_custom_fields: [2] }],
+        ["rotate", { degrees: 90 }],
+        ["reprocess", { remote_ocr: false }],
+      ]
+    );
+  });
+
+  test("full still sends every field it is given", async () => {
+    const { call, writes } = setup("full");
+    await call("edit_documents_bulk", { method: "add_tag", documents: [1], tag: 2, owner: 5 });
+    assert.deepEqual((writes[0] as unknown[])[2], { tag: 2, owner: 5 });
   });
 
   test("full still allows every method", async () => {
