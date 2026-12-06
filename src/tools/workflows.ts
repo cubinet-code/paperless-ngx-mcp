@@ -4,10 +4,15 @@ import { PaperlessAPI } from "../api/PaperlessAPI";
 import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
 import {
+  ACCESS_FIELDS,
+  accessChanges,
+  accessEffects,
   approvalConfirmField,
   describeOutboundAction,
+  mergeAction,
   outboundChanges,
   restoreMaskedWebhookValues,
+  type AccessActionShape,
   type OutboundActionShape,
 } from "./utils/approvalSummary";
 import { fetchAllPages, type PaginatedResponse } from "./utils/paginate";
@@ -270,6 +275,34 @@ function refuseForeignSettingsIds(action: OutboundActionShape, stored?: Outbound
   }
 }
 
+/**
+ * Email settings belong on an email action (3) and webhook settings on a webhook action (4). Staged on
+ * another type, they would change unseen until the type flips. Only an existing action's own stored
+ * settings sent back unchanged (as get_workflow returns them) pass; null settings always do.
+ */
+function refuseMisplacedSettings(action: OutboundActionShape, stored?: OutboundActionShape): void {
+  for (const [field, type, label] of [["email", 3, "an email"], ["webhook", 4, "a webhook"]] as const) {
+    const sent = action[field];
+    if (sent == null || action.type === type) continue;
+    const kept = stored?.[field];
+    const unchanged = kept != null && sent.id === kept.id && !outboundChanges({ type, [field]: sent }, { type, [field]: kept });
+    if (!unchanged) {
+      throw new Error(
+        `${field} settings only belong on ${label} action (type ${type}), and this action is type ${action.type}. Leave ${field} out (or null), or set type ${type}.`
+      );
+    }
+  }
+}
+
+/** What an action that is new, or changed from `stored`, does that needs a person's OK: sends documents out, trashes them or changes their access. */
+function riskyChanges(action: OutboundActionShape & AccessActionShape, stored?: OutboundActionShape & AccessActionShape): string[] {
+  const outbound = outboundChanges(action, stored);
+  return [
+    ...(outbound ? [describeOutboundAction(action, outbound)] : []),
+    ...(accessChanges(mergeAction<AccessActionShape>(stored, action), stored) ?? []),
+  ];
+}
+
 /** True when an incoming action is, or carries the settings of, an email or webhook action. */
 const mayBeOutbound = (action: OutboundActionShape) =>
   action.type === 3 || action.type === 4 || action.email != null || action.webhook != null;
@@ -328,11 +361,13 @@ export function registerWorkflowTools(
       refuseMaskedPasswords([action]);
       refuseMaskedWebhookValues([action]);
       refuseForeignSettingsIds(action);
-      if (outboundChanges(action, undefined)) {
+      refuseMisplacedSettings(action);
+      const risky = riskyChanges(action);
+      if (risky.length > 0) {
         const verdict = await approval(ctx, {
           tool: "create_workflow_action",
           args,
-          summary: ["Create a workflow action (not part of any workflow yet) that sends documents out of Paperless:", describeOutboundAction(action)],
+          summary: ["Create a workflow action (not part of any workflow yet). It:", ...risky],
         });
         if (verdict !== "approved") return verdict;
       }
@@ -368,15 +403,17 @@ export function registerWorkflowTools(
         }
       }
       const keepPasswords = keepsStoredPasswords(data.passwords);
-      if (keepPasswords || mayBeOutbound(data)) {
-        const current = await api.request<MaskableAction & OutboundActionShape>(`/workflow_actions/${id}/`);
+      const touchesAccess = data.type !== undefined || ACCESS_FIELDS.some((field) => data[field] !== undefined);
+      if (keepPasswords || mayBeOutbound(data) || touchesAccess) {
+        const current = await api.request<MaskableAction & OutboundActionShape & AccessActionShape>(`/workflow_actions/${id}/`);
         const after: OutboundActionShape = {
           type: data.type ?? current.type,
           email: data.email !== undefined ? data.email : current.email,
           webhook: data.webhook !== undefined ? data.webhook : current.webhook,
         };
         const changes = outboundChanges(after, current);
-        if (changes) {
+        const access = accessChanges(mergeAction<AccessActionShape>(current, data), current);
+        if (changes || access) {
           const workflows = await fetchAllPages((qs) =>
             api.request<PaginatedResponse<{ name: string; actions?: Array<{ id?: number }> }>>(`/workflows/?${qs}`)
           );
@@ -387,8 +424,9 @@ export function registerWorkflowTools(
             tool: "update_workflow_action",
             args,
             summary: [
-              `Change workflow action ${id} (${names.length ? `in workflow ${names.join(", ")}` : "not part of any workflow"}) so it sends documents out of Paperless:`,
-              describeOutboundAction(after, changes),
+              `Change workflow action ${id} (${names.length ? `in workflow ${names.join(", ")}` : "not part of any workflow"}). It:`,
+              ...(changes ? [describeOutboundAction(after, changes)] : []),
+              ...(access ?? []),
             ],
           });
           if (verdict !== "approved") return verdict;
@@ -583,16 +621,16 @@ export function registerWorkflowTools(
       const { confirm, ...workflow } = args;
       refuseMaskedPasswords(workflow.actions);
       refuseMaskedWebhookValues(workflow.actions);
-      workflow.actions.forEach((action) => refuseForeignSettingsIds(action));
-      const outbound = workflow.actions.filter((a) => outboundChanges(a, undefined));
-      if (outbound.length > 0) {
+      workflow.actions.forEach((action) => {
+        refuseForeignSettingsIds(action);
+        refuseMisplacedSettings(action);
+      });
+      const risky = workflow.actions.flatMap((action) => riskyChanges(action));
+      if (risky.length > 0) {
         const verdict = await approval(ctx, {
           tool: "create_workflow",
           args,
-          summary: [
-            `Create workflow ${quoteUntrusted(workflow.name)}, whose actions send documents out of Paperless:`,
-            ...outbound.map((action) => describeOutboundAction(action)),
-          ],
+          summary: [`Create workflow ${quoteUntrusted(workflow.name)}. Its actions:`, ...risky],
         });
         if (verdict !== "approved") return verdict;
       }
@@ -624,14 +662,16 @@ export function registerWorkflowTools(
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
       const keepPasswords = data.actions?.some((a) => keepsStoredPasswords(a.passwords)) ?? false;
-      const asksOnActions = !!data.actions && (keepPasswords || data.actions.some(mayBeOutbound));
+      const asksOnActions =
+        !!data.actions &&
+        (keepPasswords || data.actions.some((a) => mayBeOutbound(a) || a.id != null || accessEffects(a).length > 0));
       const carriesIds = [...(data.actions ?? []), ...(data.triggers ?? [])].some((item) => item.id != null);
       const current =
         asksOnActions || carriesIds
           ? await api.request<{
               name: string;
               triggers?: Array<{ id: number }>;
-              actions: Array<MaskableAction & OutboundActionShape>;
+              actions: Array<MaskableAction & OutboundActionShape & AccessActionShape>;
             }>(`/workflows/${id}/`)
           : undefined;
       if (current) {
@@ -654,6 +694,7 @@ export function registerWorkflowTools(
         const actions = data.actions.map((action) => {
           const stored = storedAction(action);
           refuseForeignSettingsIds(action, stored);
+          refuseMisplacedSettings(action, stored);
           // Settings sent without their id make Paperless create a fresh row and reset every omitted field.
           for (const field of ["webhook", "email"] as const) {
             const keptId = stored?.[field]?.id;
@@ -676,18 +717,12 @@ export function registerWorkflowTools(
           }
           return { ...restored, passwords: stored.passwords };
         });
-        const outbound = data.actions.flatMap((a) => {
-          const changes = outboundChanges(a, storedAction(a));
-          return changes ? [describeOutboundAction(a, changes)] : [];
-        });
-        if (outbound.length > 0) {
+        const risky = data.actions.flatMap((a) => riskyChanges(a, storedAction(a)));
+        if (risky.length > 0) {
           const verdict = await approval(ctx, {
             tool: "update_workflow",
             args,
-            summary: [
-              `Change workflow ${quoteUntrusted(data.name ?? current.name)} so its actions send documents out of Paperless:`,
-              ...outbound,
-            ],
+            summary: [`Change workflow ${quoteUntrusted(data.name ?? current.name)}. Its new or changed actions:`, ...risky],
           });
           if (verdict !== "approved") return verdict;
         }

@@ -7,6 +7,7 @@ import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { BULK_SELECTION_FIELDS, ORGANIZE_BULK_FIELDS, ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import {
+  accessEffects,
   approvalConfirmField,
   describeDocumentIds,
   describeDocuments,
@@ -14,6 +15,7 @@ import {
   isOutboundAction,
   LISTED_DOCUMENTS,
   quoteAddresses,
+  type AccessActionShape,
   type OutboundActionShape,
 } from "./utils/approvalSummary";
 import { CUSTOM_FIELD_QUERY_DESCRIPTION, CUSTOM_FIELD_VALUE_DESCRIPTION } from "./utils/descriptions";
@@ -332,18 +334,20 @@ export function registerDocumentTools(
         apiParameters.remove_custom_fields ??= [];
       }
 
-      // run_workflow asks when the workflow emails or calls webhooks.
+      // run_workflow asks when the workflow emails, calls webhooks, trashes documents or changes their access.
       let workflowName: string | undefined;
       let outbound: OutboundActionShape[] = [];
+      let access: string[] = [];
       if (method === "run_workflow" && rest.workflow !== undefined) {
-        const workflow = await api.request<{ name: string; actions?: OutboundActionShape[] }>(
+        const workflow = await api.request<{ name: string; actions?: Array<OutboundActionShape & AccessActionShape> }>(
           `/workflows/${rest.workflow}/`
         );
         workflowName = workflow.name;
         outbound = (workflow.actions ?? []).filter(isOutboundAction);
+        access = (workflow.actions ?? []).flatMap(accessEffects);
       }
       const destructive = destructiveBulkEdit(args);
-      const asks = destructive !== undefined || outbound.length > 0;
+      const asks = destructive !== undefined || outbound.length > 0 || access.length > 0;
 
       const ask = (count: number, documentLines: string[]) =>
         approval(ctx, {
@@ -353,8 +357,9 @@ export function registerDocumentTools(
             ...(destructive
               ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
               : [
-                  `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. It sends documents out of Paperless:`,
+                  `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. Its actions:`,
                   ...outbound.map((action) => describeOutboundAction(action)),
+                  ...access,
                 ]),
             ...(all
               ? [

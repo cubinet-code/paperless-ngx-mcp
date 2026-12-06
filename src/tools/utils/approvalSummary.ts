@@ -231,3 +231,92 @@ export function describeOutboundAction(action: OutboundActionShape, changes?: "n
     ? `Calls a webhook on host ${quoteDestination(host)} (URL ${quoteUntrusted(url, 200)})${attached}${changed}`
     : `Calls a webhook at ${quoteDestination(url)}${attached}${changed}`;
 }
+
+/** Workflow action types that change documents' owner and permissions (1, 2) or move them to the trash (6). */
+const ASSIGNMENT = 1;
+const REMOVAL = 2;
+const MOVE_TO_TRASH = 6;
+
+/** The parts of a workflow action that decide whether it trashes documents or changes who owns or sees them. */
+export interface AccessActionShape {
+  type?: number;
+  assign_owner?: number | null;
+  assign_view_users?: number[] | null;
+  assign_view_groups?: number[] | null;
+  assign_change_users?: number[] | null;
+  assign_change_groups?: number[] | null;
+  remove_all_owners?: boolean;
+  remove_owners?: number[] | null;
+  remove_all_permissions?: boolean;
+  remove_view_users?: number[] | null;
+  remove_view_groups?: number[] | null;
+  remove_change_users?: number[] | null;
+  remove_change_groups?: number[] | null;
+}
+
+/** The action fields `accessEffects` reads, besides `type`. */
+export const ACCESS_FIELDS = [
+  "assign_owner", "assign_view_users", "assign_view_groups", "assign_change_users", "assign_change_groups",
+  "remove_all_owners", "remove_owners", "remove_all_permissions",
+  "remove_view_users", "remove_view_groups", "remove_change_users", "remove_change_groups",
+] as const satisfies ReadonlyArray<keyof AccessActionShape>;
+
+const idList = (ids: number[]) => [...ids].sort((a, b) => a - b).join(", ");
+
+/** "users 2, 4 and groups 3" (sorted ids), or "" when both lists are empty. */
+export function describePrincipals(users?: number[] | null, groups?: number[] | null): string {
+  return [users?.length ? `users ${idList(users)}` : "", groups?.length ? `groups ${idList(groups)}` : ""]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/**
+ * Plain-language lines for what a workflow action does to documents' existence
+ * or access: moving them to the trash, or setting or removing owner and
+ * permissions. Empty for every other action.
+ */
+export function accessEffects(action: AccessActionShape): string[] {
+  const lines: string[] = [];
+  const grant = (verb: string, users?: number[] | null, groups?: number[] | null) => {
+    const who = describePrincipals(users, groups);
+    if (who) lines.push(`${verb} ${who}`);
+  };
+  switch (action.type) {
+    case MOVE_TO_TRASH:
+      return ["Moves matching documents to the trash"];
+    case ASSIGNMENT:
+      if (action.assign_owner != null) lines.push(`Sets the owner to user ${action.assign_owner}`);
+      grant("Grants view to", action.assign_view_users, action.assign_view_groups);
+      grant("Grants change to", action.assign_change_users, action.assign_change_groups);
+      return lines;
+    case REMOVAL:
+      if (action.remove_all_owners) lines.push("Removes the owner");
+      else grant("Removes the owner if it is", action.remove_owners);
+      if (action.remove_all_permissions) lines.push("Removes all view and change permissions");
+      else {
+        grant("Revokes view from", action.remove_view_users, action.remove_view_groups);
+        grant("Revokes change from", action.remove_change_users, action.remove_change_groups);
+      }
+      return lines;
+    default:
+      return [];
+  }
+}
+
+/**
+ * What a new or changed action does to documents' existence or access, when
+ * that is new: its `accessEffects` when it has any and `stored` (the action
+ * before, with the same fields merged in) had different ones; else undefined.
+ */
+export function accessChanges(next: AccessActionShape, stored: AccessActionShape | undefined): string[] | undefined {
+  const after = accessEffects(next);
+  if (after.length === 0) return undefined;
+  if (stored && accessEffects(stored).join("\n") === after.join("\n")) return undefined;
+  return after;
+}
+
+/** `stored` with every field `sent` defines laid over it: how Paperless reads a partial action (omitted fields keep their value). */
+export function mergeAction<T extends object>(stored: T | undefined, sent: Partial<T>): T {
+  const defined = Object.fromEntries(Object.entries(sent).filter(([, value]) => value !== undefined));
+  return { ...(stored ?? {}), ...defined } as T;
+}

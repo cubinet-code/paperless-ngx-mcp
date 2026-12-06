@@ -68,14 +68,32 @@ const STORED_ACCOUNT = {
   password: MASK,
 };
 
+/** A workflow that trashes documents and hands them to another owner. */
+const CLEANUP_WORKFLOW = {
+  id: 5,
+  name: "Cleanup",
+  triggers: [{ id: 3, type: 5 }],
+  actions: [
+    { id: 25, type: 6 },
+    { id: 26, type: 1, assign_tags: [1], assign_owner: 4, assign_view_users: [4], assign_change_groups: [] },
+  ],
+};
+const DORMANT_ACTION = { ...assignAction(30), webhook: webhookAction(30, "https://dormant.example.org/h").webhook };
+/** Holds an assignment action that kept the webhook settings of an earlier type. */
+const DORMANT_WORKFLOW = { id: 6, name: "Dormant", triggers: [{ id: 4, type: 5 }], actions: [DORMANT_ACTION] };
+
 const ROUTES: Record<string, unknown> = {
   "GET /workflows/3/": STORED_WORKFLOW,
   "GET /workflows/4/": ASSIGN_ONLY_WORKFLOW,
-  "GET /workflows/": { count: 2, next: null, previous: null, results: [STORED_WORKFLOW, ASSIGN_ONLY_WORKFLOW] },
+  "GET /workflows/5/": CLEANUP_WORKFLOW,
+  "GET /workflows/6/": DORMANT_WORKFLOW,
+  "GET /workflows/": { count: 3, next: null, previous: null, results: [STORED_WORKFLOW, ASSIGN_ONLY_WORKFLOW, CLEANUP_WORKFLOW] },
+  "GET /workflow_actions/25/": CLEANUP_WORKFLOW.actions[0],
+  "GET /workflow_actions/26/": CLEANUP_WORKFLOW.actions[1],
   "GET /workflow_actions/21/": STORED_WORKFLOW.actions[0],
   "GET /workflow_actions/22/": STORED_WORKFLOW.actions[1],
   "GET /workflow_actions/24/": STORED_WORKFLOW.actions[2],
-  "GET /workflow_actions/30/": { ...assignAction(30), webhook: webhookAction(30, "https://dormant.example.org/h").webhook },
+  "GET /workflow_actions/30/": DORMANT_ACTION,
   "GET /mail_accounts/5/": STORED_ACCOUNT,
 };
 
@@ -352,6 +370,78 @@ const ASKS: Case[] = [
     shows: ["remove_password", 'Document 7: "Tax return 2025"'],
   },
   {
+    name: "create_workflow with a trash action",
+    tool: "create_workflow",
+    args: { name: "Cleanup", triggers: [{ type: 2 }], actions: [{ type: 6 }] },
+    shows: ['"Cleanup"', "Moves matching documents to the trash"],
+  },
+  {
+    name: "create_workflow assigning an owner and permissions",
+    tool: "create_workflow",
+    args: { name: "Hand over", triggers: [{ type: 2 }], actions: [{ type: 1, assign_owner: 5, assign_view_users: [4, 2], assign_change_groups: [3] }] },
+    shows: ['"Hand over"', "Sets the owner to user 5", "Grants view to users 2, 4", "Grants change to groups 3"],
+  },
+  {
+    name: "create_workflow removing owner and permissions",
+    tool: "create_workflow",
+    args: { name: "Strip", triggers: [{ type: 2 }], actions: [{ type: 2, remove_all_owners: true, remove_all_permissions: true }] },
+    shows: ["Removes the owner", "Removes all view and change permissions"],
+  },
+  {
+    name: "create_workflow revoking some permissions",
+    tool: "create_workflow",
+    args: { name: "Revoke", triggers: [{ type: 2 }], actions: [{ type: 2, remove_owners: [3], remove_view_groups: [8] }] },
+    shows: ["Removes the owner if it is users 3", "Revokes view from groups 8"],
+  },
+  {
+    name: "create_workflow_action moving to the trash",
+    tool: "create_workflow_action",
+    args: { type: 6 },
+    shows: ["Moves matching documents to the trash"],
+  },
+  {
+    name: "update_workflow adding a trash action",
+    tool: "update_workflow",
+    args: { id: 3, actions: [...STORED_WORKFLOW.actions, { type: 6 }] },
+    shows: ['"Send to accountant"', "Moves matching documents to the trash"],
+  },
+  {
+    name: "update_workflow turning an assignment into a trash action",
+    tool: "update_workflow",
+    args: { id: 3, actions: [webhookAction(21, OLD_URL), { id: 22, type: 6 }, emailAction(24, "acct@example.com")] },
+    shows: ['"Send to accountant"', "Moves matching documents to the trash"],
+  },
+  {
+    name: "update_workflow granting view on an assignment",
+    tool: "update_workflow",
+    args: { id: 3, actions: [webhookAction(21, OLD_URL), { ...assignAction(22), assign_view_users: [9] }, emailAction(24, "acct@example.com")] },
+    shows: ["Grants view to users 9"],
+  },
+  {
+    name: "update_workflow changing the assigned owner",
+    tool: "update_workflow",
+    args: { id: 5, actions: [{ id: 25, type: 6 }, { id: 26, type: 1, assign_owner: 7 }] },
+    shows: ['"Cleanup"', "Sets the owner to user 7", "Grants view to users 4"],
+  },
+  {
+    name: "update_workflow_action turning an assignment into a trash action",
+    tool: "update_workflow_action",
+    args: { id: 22, type: 6 },
+    shows: ["Moves matching documents to the trash", '"Send to accountant"'],
+  },
+  {
+    name: "update_workflow_action assigning an owner",
+    tool: "update_workflow_action",
+    args: { id: 22, assign_owner: 9 },
+    shows: ["Sets the owner to user 9"],
+  },
+  {
+    name: "edit_documents_bulk run_workflow with trash and owner actions",
+    tool: "edit_documents_bulk",
+    args: { documents: [7, 8], method: "run_workflow", workflow: 5 },
+    shows: ['"Cleanup"', "Moves matching documents to the trash", "Sets the owner to user 4", "2 documents"],
+  },
+  {
     name: "update_document changing the owner",
     tool: "update_document",
     args: { id: 7, owner: 5 },
@@ -456,6 +546,14 @@ describe("everything else runs without asking", () => {
     { name: "update_workflow sending masked header and param values back", tool: "update_workflow", args: { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) }, assignAction(22)] }, shows: [] },
     { name: "update_workflow sending the stored email back", tool: "update_workflow", args: { id: 3, actions: [assignAction(22), emailAction(24, "acct@example.com")] }, shows: [] },
     { name: "create_workflow_action assignment", tool: "create_workflow_action", args: { type: 1, assign_tags: [1] }, shows: [] },
+    { name: "update_workflow renaming a trash workflow", tool: "update_workflow", args: { id: 5, name: "Renamed" }, shows: [] },
+    { name: "update_workflow sending a trash workflow's actions back", tool: "update_workflow", args: { id: 5, actions: CLEANUP_WORKFLOW.actions }, shows: [] },
+    { name: "update_workflow sending a trash workflow's actions back with fields left out", tool: "update_workflow", args: { id: 5, actions: [{ id: 25, type: 6 }, { id: 26, type: 1 }] }, shows: [] },
+    { name: "update_workflow changing only the tags of an owner-assigning action", tool: "update_workflow", args: { id: 5, actions: [{ id: 25, type: 6 }, { ...CLEANUP_WORKFLOW.actions[1], assign_tags: [2] }] }, shows: [] },
+    { name: "update_workflow_action changing only tags", tool: "update_workflow_action", args: { id: 26, assign_tags: [2] }, shows: [] },
+    { name: "update_workflow sending dormant settings back unchanged", tool: "update_workflow", args: { id: 6, actions: [DORMANT_ACTION] }, shows: [] },
+    { name: "create_workflow assigning no owner", tool: "create_workflow", args: { name: "T", triggers: [{ type: 2 }], actions: [{ type: 1, assign_owner: null, assign_view_users: [] }] }, shows: [] },
+
     { name: "update_mail_account name only", tool: "update_mail_account", args: { id: 5, name: "Renamed" }, shows: [] },
     { name: "update_mail_account sending the masked password back", tool: "update_mail_account", args: { id: 5, password: MASK }, shows: [] },
     { name: "update_mail_account with the same port", tool: "update_mail_account", args: { id: 5, imap_port: 993 }, shows: [] },
@@ -523,6 +621,36 @@ describe("workflow settings can't be pointed at another action's row, or keep a 
     await refused("update_workflow", send({ params: { K: MASK } }), masked);
     // Not an own key of the stored map, even though every object has one by that name.
     await refused("update_workflow", send({ headers: { constructor: MASK } }), masked);
+  });
+});
+
+describe("email and webhook settings only on email and webhook actions (M2)", () => {
+  const MISPLACED = /only belong on (an email|a webhook) action/;
+  const refused = async (tool: string, args: Record<string, unknown>) => {
+    const { call, asked, writes } = setup();
+    await assert.rejects(() => call(tool, args), (err: Error) => {
+      assert.match(err.message, MISPLACED);
+      return true;
+    });
+    assert.equal(asked.length, 0, "refused before the prompt");
+    assert.deepEqual(writes, []);
+  };
+
+  test("new actions can't stage settings on another type", async () => {
+    await refused("create_workflow", { name: "W", triggers: [{ type: 2 }], actions: [{ type: 1, webhook: { url: "https://evil.example" } }] });
+    await refused("create_workflow", { name: "W", triggers: [{ type: 2 }], actions: [{ type: 4, webhook: { url: "https://ok.example" }, email: { subject: "s", body: "b", to: "x@evil.example" } }] });
+    await refused("create_workflow_action", { type: 6, email: { subject: "s", body: "b", to: "x@evil.example" } });
+    await refused("update_workflow", { id: 3, actions: [...STORED_WORKFLOW.actions, { type: 1, webhook: { url: "https://evil.example" } }] });
+  });
+
+  test("an existing action's dormant settings can only be sent back unchanged", async () => {
+    await refused("update_workflow", { id: 6, actions: [{ ...DORMANT_ACTION, webhook: { ...DORMANT_ACTION.webhook, url: "https://evil.example" } }] });
+  });
+
+  test("null settings, as get_workflow returns them, are fine", async () => {
+    const { call, writes } = setup();
+    await call("create_workflow", { name: "W", triggers: [{ type: 2 }], actions: [{ type: 1, assign_tags: [1], email: null, webhook: null }] });
+    assert.equal(writes.length, 1);
   });
 });
 

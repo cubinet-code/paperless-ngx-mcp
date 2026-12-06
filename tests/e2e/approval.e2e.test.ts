@@ -186,6 +186,65 @@ describe("approval of critical actions (e2e)", () => {
     });
   });
 
+  describe("workflows that trash documents or change their access", () => {
+    const stamp = `${Date.now()}`;
+    let trashWorkflow: StoredWorkflow;
+
+    before(async () => {
+      // Set up through the raw API: creating it through the tools would ask too.
+      trashWorkflow = await harness.api.request<StoredWorkflow>("/workflows/", {
+        method: "POST",
+        body: JSON.stringify({ name: `approval-trash-${stamp}`, triggers: [{ type: 5 }], actions: [{ type: 6 }] }),
+      });
+    });
+
+    after(async () => {
+      if (trashWorkflow) await harness.api.request(`/workflows/${trashWorkflow.id}/`, { method: "DELETE" });
+    });
+
+    test("create_workflow with a trash action asks; declined, none is created", async () => {
+      const workflowNames = async () =>
+        (await harness.api.request<{ results: Array<{ name: string }> }>("/workflows/?page_size=1000")).results.map((w) => w.name);
+      const name = `approval-trash-new-${stamp}`;
+      const { prompt, result } = await callWithAnswer(
+        harness,
+        "create_workflow",
+        { name, triggers: [{ type: 5 }], actions: [{ type: 1, assign_owner: 1 }, { type: 6 }] },
+        { action: "decline" }
+      );
+      assert.ok(prompt.includes("Moves matching documents to the trash"), prompt);
+      assert.ok(prompt.includes("Sets the owner to user 1"), prompt);
+      assert.equal(text(result), NOT_APPROVED);
+      assert.ok(!(await workflowNames()).includes(name));
+    });
+
+    test("run_workflow of a trash workflow asks; declined, the document stays", async () => {
+      const { prompt, result } = await callWithAnswer(
+        harness,
+        "edit_documents_bulk",
+        { documents: [doc.id], method: "run_workflow", workflow: trashWorkflow.id },
+        { action: "decline" }
+      );
+      assert.ok(prompt.includes("Moves matching documents to the trash"), prompt);
+      assert.equal(text(result), NOT_APPROVED);
+      await new Promise((r) => setTimeout(r, 3000));
+      const stillThere = await harness.callTool<{ id: number }>("get_document", { id: doc.id, fields: ["title"] });
+      assert.equal(stillThere.id, doc.id);
+    });
+
+    test("sending the trash workflow's actions back unchanged, or renaming it, doesn't ask", async () => {
+      const current = await harness.api.request<StoredWorkflow>(`/workflows/${trashWorkflow.id}/`);
+      for (const args of [
+        { id: trashWorkflow.id, name: `${trashWorkflow.name}-renamed` },
+        { id: trashWorkflow.id, actions: current.actions },
+      ]) {
+        const result: unknown = await harness.callToolRaw("update_workflow", args, firstRound);
+        assert.ok(!isInputRequiredResult(result), `no prompt for ${JSON.stringify(args)}`);
+        assert.equal((result as CallToolResult).isError, undefined, text(result as CallToolResult));
+      }
+    });
+  });
+
   describe("mail logins", () => {
     const stamp = `${Date.now()}`;
     const LOGIN = { imap_server: "imap.example.invalid", imap_port: 993, imap_security: 2, username: "e2e-user" };

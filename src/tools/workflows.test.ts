@@ -362,12 +362,13 @@ describe("update_workflow only touches this workflow's own actions and triggers"
     await tools.get("update_workflow")!.callback({
       id: 3,
       triggers: [{ id: 1, type: 2 }, { type: 2 }],
-      actions: [{ id: 22, type: 1 }, { type: 6 }],
+      // Actions that don't ask: a trash (type 6) or permission action would.
+      actions: [{ id: 22, type: 1 }, { type: 2, remove_all_tags: true }],
     });
     assert.deepEqual(calls.map((c) => c.method), ["GET", "PATCH"]);
 
     const plain = setup({ "PATCH /workflows/3/": own });
-    await plain.tools.get("update_workflow")!.callback({ id: 3, name: "renamed", actions: [{ type: 6 }] });
+    await plain.tools.get("update_workflow")!.callback({ id: 3, name: "renamed", actions: [{ type: 2, remove_all_tags: true }] });
     assert.deepEqual(plain.calls.map((c) => c.method), ["PATCH"]);
   });
 });
