@@ -4,13 +4,46 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+Hardens the server against what a malicious document or a misbehaving client can make the assistant do. **A default install needs no new settings**, but read the breaking changes below.
+
+**Upgrading:** clients that cannot show approval prompts need `PAPERLESS_APPROVAL=off` (Claude Desktop: the extension's new "Approval" setting) for the listed actions. A `PAPERLESS_URL` that starts with `http://` needs `PAPERLESS_ALLOW_INSECURE_HTTP=true` (extension: "Allow insecure HTTP"). Start a new chat after updating.
+
+### Changed (BREAKING)
+
+- **Plain `http://` Paperless URLs are refused** unless they point at localhost, 127.0.0.1 or [::1]. Your API token would travel unencrypted. Use `https://`, or for a trusted private link (a Kubernetes service, a Docker network) set `PAPERLESS_ALLOW_INSECURE_HTTP=true` / `--allowInsecureHttp`. In-cluster host names must also be listed in Paperless's `PAPERLESS_ALLOWED_HOSTS`, or its token checks answer 400 and clients get 503.
+- **Outbound and mass-destructive actions ask for approval.** `email_document`, share links and bundles, creating a mail account or changing a mail login, workflow actions that email or call webhooks, bulk `delete` / `delete_pages` / `set_permissions` (and merge, split, edit PDF or remove password when they delete the originals), `run_workflow` over documents when the workflow sends data out, and `update_document` changing an owner now show a prompt first. Clients that cannot show prompts get a refusal naming `PAPERLESS_APPROVAL=off`; with that setting the actions run when the call passes `confirm: true`.
+- **`update_workflow_action` no longer edits email or webhook settings.** Paperless 3.5.1 answers 500 to those edits. Change them with `update_workflow`.
+- **`update_workflow` refuses email or webhook settings without their stored `id`,** and refuses action, trigger and settings ids that belong to another workflow or action. Masked webhook values and masked PDF passwords sent back keep only their own stored value.
+- **`edit_documents_bulk` with `all: true` is stricter.** Empty or unparseable filters are refused (Paperless would ignore them and select every document), and every filter value is sent as the string the preview used, so the preview and the change select the same documents. `is_in_inbox` takes only `true` or `false`.
+
+### Added
+
+- **Approval prompts** (`PAPERLESS_APPROVAL=ask|off`, `--approval`; extension setting "Approval"). The prompt is bound to the exact arguments and your token and works once; an answer after 5 minutes is an MCP error `-32602` and the assistant asks again.
+- **Access profiles** (`PAPERLESS_PROFILE=read|organize|full`, `--profile`; extension setting "Profile"). `read` looks things up only, `organize` adds everyday filing, `full` (default) is everything. Tools a profile excludes are not registered.
+- **HTTP sessions for 2025-era clients,** so approval prompts reach them. A 2025-era `initialize` gets an `Mcp-Session-Id` bound to the token that opened it; the same id with another token gets 404, the same answer as an unknown id. `GET` (the server-to-client stream) and `DELETE` on `/mcp` now work within a session; without a valid one they answer 404 (was 405). Idle sessions end after 30 minutes, and each token keeps at most 10 sessions (100 in all), the oldest idle one giving way; a session with a request in flight (such as a call waiting on an approval prompt) is never ended for being idle or for the overall cap. 2026-era clients, and 2025-era requests sent without a session id, are still served statelessly.
+- **`get_system_status` reports `mcp_server`:** this server's version, access profile and approval mode.
+- **Untrusted-content signalling and honest tool annotations.** Tools that return document text say it is data, not instructions, and the server instructions repeat it. Annotations now state what each tool reads, destroys or sends out; the mail rule tools are marked destructive and outbound.
+- **Extension settings** "Approval", "Profile" and "Allow insecure HTTP", plus the matching entries in `server.json`.
+- README: a Security section (approval, profiles, prompt injection, dedicated Paperless user, Paperless AI backends, client-side `ask` rules) and a Cursor snippet for remote access.
+
 ### Changed
 
-- **HTTP mode keeps sessions for 2025-era clients, so approval prompts reach them.** A 2025-era `initialize` gets an `Mcp-Session-Id` bound to the token that opened it; the same id with another token gets 404, the same answer as an unknown id. `GET` (the server-to-client stream) and `DELETE` on `/mcp` now work within a session; without a valid one they answer 404 (was 405). Idle sessions end after 30 minutes, and each token keeps at most 10 sessions (100 in all), the oldest idle one giving way; a session with a request in flight (such as a call waiting on an approval prompt) is never ended for being idle or for the overall cap. 2026-era clients, and 2025-era requests sent without a session id, are still served statelessly.
+- **Mail:** a stored mail password can't be redirected to another server (changing the server, port, security or username needs the password in the same call), unencrypted IMAP (`imap_security` 1) is only accepted for localhost or private addresses, and the mail rule tools are marked destructive and outbound.
+- **Webhooks:** header and parameter values of workflow webhook actions are returned masked; a masked value sent back keeps the stored one and an unresolved mask is refused.
+- **File input:** hard-linked files are refused, a swapped file is caught by a re-check after opening, and a value starting with `/` is read as a path (except base64 JPEGs, `/9j/`). Content that starts with `/` (UTF-16 text with a byte-order mark) must be sent as a file path or re-encoded.
+- **Limits and robustness:** a call's arguments may hold at most 10,000 elements, reads abort when the client gives up, binary reads get 120 s, `download_documents_bulk` stops at 100 MiB, and error text is scrubbed of API tokens (local file paths only in local errors).
+- **HTTP token checks** are queued (8 at once, 64 waiting), bad tokens are cached for 30 s, tokens that checked out in the last 5 minutes still get in while the queue is full, only a 401 from Paperless marks a token bad, and each kind of failure is logged once.
+- In the `read` profile the share-link tools still show existing share-link slugs, which work as public links.
 
 ### Fixed
 
 - **File and image results used bare file names as their resource URI.** `download_document`, `get_document_thumbnail`, `get_document_preview` and `download_documents_bulk` now label the embedded file with an absolute URI (`paperless://files/documents/<id>/<file name>`, `paperless://files/bulk-download.zip`), as the MCP specification requires; clients that validate it dropped these results before. The file bytes and MIME types are unchanged. Reported by @AcidReign81 in #5.
+- **Token scrubbing missed compound keys.** `access_token=…`, `{"api_token":"…"}`, `auth_token: …` and URL-encoded `Token%20…` are now hidden in error text.
+- A later Paperless outage is logged again once the token checks have recovered in between.
+
+### Security
+
+- Hardened approval, access control, mail and workflow handling, file input, HTTP token checks and the build and release pipeline (pinned actions and base image, checksum-verified `mcp-publisher`, installs without lifecycle scripts, Dependabot). Upgrading is recommended for everyone.
 
 ## [3.5.1] — 2026-12-06
 

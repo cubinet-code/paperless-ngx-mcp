@@ -26,7 +26,10 @@
       "env": {
         "PAPERLESS_URL": "${user_config.paperless_url}",
         "PAPERLESS_API_KEY": "${user_config.paperless_api_key}",
-        "PAPERLESS_FILE_ROOT": "${user_config.file_root}"
+        "PAPERLESS_FILE_ROOT": "${user_config.file_root}",
+        "PAPERLESS_APPROVAL": "${user_config.approval}",
+        "PAPERLESS_PROFILE": "${user_config.profile}",
+        "PAPERLESS_ALLOW_INSECURE_HTTP": "${user_config.allow_insecure_http}"
       }
     }
   },
@@ -50,6 +53,27 @@
       "description": "Optional. A folder Claude may upload files from by path. Leave empty to allow uploads only as file content.",
       "required": false,
       "default": ""
+    },
+    "approval": {
+      "type": "string",
+      "title": "Approval",
+      "description": "ask (default): Claude asks you before it emails documents, creates public share links, changes mail logins or workflow actions that send data out, changes owners, or deletes in bulk. off: no prompts; those actions then run when Claude passes confirm: true.",
+      "required": false,
+      "default": "ask"
+    },
+    "profile": {
+      "type": "string",
+      "title": "Profile",
+      "description": "What Claude may do. full (default): everything. organize: read, file and tag documents, but no emailing, share links, workflows, mail setup, deleting or permission changes. read: look things up only; nothing can be changed.",
+      "required": false,
+      "default": "full"
+    },
+    "allow_insecure_http": {
+      "type": "boolean",
+      "title": "Allow insecure HTTP",
+      "description": "Only for a trusted private link. Allows a Paperless URL that starts with http:// (other than localhost): your API token then travels unencrypted. Leave off when the URL starts with https://.",
+      "required": false,
+      "default": false
     }
   },
   "compatibility": {
