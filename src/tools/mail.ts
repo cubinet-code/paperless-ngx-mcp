@@ -116,7 +116,7 @@ export function registerMailTools(
     {
       description: "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account.",
       inputSchema: z.object({ ...mailAccountFields, confirm: approvalConfirmField }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...account } = args;
@@ -145,7 +145,7 @@ export function registerMailTools(
         ...z.object(mailAccountFields).partial().shape,
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.UPDATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
@@ -205,7 +205,7 @@ export function registerMailTools(
         id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
         ...mailAccountFields,
       }),
-      annotations: Annotations.READ,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args) => {
       const response = await api.request("/mail_accounts/test/", {
@@ -223,7 +223,7 @@ export function registerMailTools(
     {
       description: "Fetch mail for one account now and run its rules, instead of waiting for the schedule. Runs in the background; see list_tasks with task_type mail_fetch.",
       inputSchema: z.object({ id: z.number() }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args) => {
       const response = await api.request(`/mail_accounts/${args.id}/process/`, {

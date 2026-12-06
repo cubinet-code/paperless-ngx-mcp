@@ -277,7 +277,7 @@ export function registerWorkflowTools(
         ...workflowActionFields,
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...action } = args;
@@ -310,7 +310,7 @@ export function registerWorkflowTools(
         ...workflowActionFields,
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.UPDATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
@@ -525,7 +525,7 @@ export function registerWorkflowTools(
         actions: z.array(newActionInput).min(1).describe("New actions (any id is ignored)"),
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...workflow } = args;
@@ -565,7 +565,7 @@ export function registerWorkflowTools(
         actions: z.array(nestedActionInput).optional(),
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.UPDATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;

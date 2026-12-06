@@ -67,7 +67,7 @@ export function registerShareLinkTools(
           .describe("Which file version to share (default: archive)"),
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...link } = args;
@@ -177,7 +177,7 @@ export function registerShareLinkTools(
         file_version: z.enum(["archive", "original"]).optional().describe("Which file of each document to include (default archive)"),
         confirm: approvalConfirmField,
       }),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...bundle } = args;
@@ -206,7 +206,7 @@ export function registerShareLinkTools(
     {
       description: "Re-queue a share link bundle's ZIP build, e.g. after it failed or its documents changed. The link (slug) stays the same.",
       inputSchema: z.object({ id: z.number() }),
-      annotations: Annotations.UPDATE,
+      annotations: Annotations.OUTBOUND,
     },
     withErrorHandling(async (args) => {
       const response = await api.request(`/share_link_bundles/${args.id}/rebuild/`, {
