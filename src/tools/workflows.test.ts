@@ -95,16 +95,16 @@ describe("masked passwords sent back keep the stored ones", () => {
     );
   });
 
-  test("update_workflow passes real passwords through without a lookup", async () => {
-    const { calls, tools } = setup({ "PATCH /workflows/3/": workflow });
+  test("update_workflow passes real passwords through once the ids are checked against the workflow", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": workflow, "PATCH /workflows/3/": workflow });
 
     await tools.get("update_workflow")!.callback({
       id: 3,
       actions: [{ id: 7, type: 5, passwords: ["new-secret"] }],
     });
 
-    assert.equal(calls.length, 1);
-    assert.deepEqual((calls[0].body!.actions as Array<{ passwords: string[] }>)[0].passwords, ["new-secret"]);
+    assert.deepEqual(calls.map((c) => c.method), ["GET", "PATCH"]);
+    assert.deepEqual((calls[1].body!.actions as Array<{ passwords: string[] }>)[0].passwords, ["new-secret"]);
   });
 
   test("update_workflow refuses masked passwords it cannot resolve", async () => {
@@ -247,11 +247,11 @@ describe("masked webhook values can't be copied into a new action", () => {
     const { calls, tools } = setup({});
     await assert.rejects(
       () => tools.get("create_workflow")!.callback({ name: "copy", triggers: [{ type: 2 }], actions: [{ type: 4, webhook: masked }] }),
-      /Masked header and parameter values can't be copied into a new action/
+      /only keeps the value stored under exactly the same key on the same action/
     );
     await assert.rejects(
       () => tools.get("create_workflow_action")!.callback({ type: 4, webhook: { url: "https://x.example", params: { k: MASK } } }),
-      /Masked header and parameter values can't be copied into a new action/
+      /only keeps the value stored under exactly the same key on the same action/
     );
     assert.equal(calls.length, 0);
   });
@@ -260,7 +260,7 @@ describe("masked webhook values can't be copied into a new action", () => {
     const { calls, tools } = setup({ "GET /workflows/3/": hookWorkflow });
     await assert.rejects(
       () => tools.get("update_workflow")!.callback({ id: 3, actions: [hookAction, { type: 4, webhook: masked }] }),
-      /Masked header and parameter values can't be copied into a new action/
+      /only keeps the value stored under exactly the same key on the same action/
     );
     assert.ok(calls.every((c) => c.method === "GET"), "must not PATCH");
   });
@@ -325,5 +325,83 @@ describe("update_workflow_action refuses webhook and email settings", () => {
   test("the description says so", () => {
     const { tools } = setup({});
     assert.match(tools.get("update_workflow_action")!.description, /can't change webhook or email settings.*update_workflow/);
+  });
+});
+
+describe("update_workflow only touches this workflow's own actions and triggers", () => {
+  // Paperless runs update_or_create(id=...) on whatever id it is given, and actions and triggers can be
+  // shared between workflows: an id from another workflow would rewrite it there (and attach it here).
+  const own = { id: 3, name: "wf", triggers: [{ id: 1, type: 2 }], actions: [{ id: 22, type: 1, assign_tags: [1] }] };
+
+  test("an action id that isn't in the workflow is refused even when the action isn't outbound, before any write", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": own });
+    await assert.rejects(
+      () => tools.get("update_workflow")!.callback({ id: 3, actions: [{ id: 99, type: 1 }] }),
+      (err: Error) => {
+        assert.equal(err.message, "Action 99 belongs to another workflow; edit that workflow, or omit the id to add a new action.");
+        return true;
+      }
+    );
+    assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+  });
+
+  test("a trigger id that isn't in the workflow is refused before any write", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": own });
+    await assert.rejects(
+      () => tools.get("update_workflow")!.callback({ id: 3, triggers: [{ id: 55, type: 2 }] }),
+      (err: Error) => {
+        assert.equal(err.message, "Trigger 55 belongs to another workflow; edit that workflow, or omit the id to add a new trigger.");
+        return true;
+      }
+    );
+    assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+  });
+
+  test("the workflow's own ids, and items without an id, go through; a call without ids reads nothing", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": own, "PATCH /workflows/3/": own });
+    await tools.get("update_workflow")!.callback({
+      id: 3,
+      triggers: [{ id: 1, type: 2 }, { type: 2 }],
+      actions: [{ id: 22, type: 1 }, { type: 6 }],
+    });
+    assert.deepEqual(calls.map((c) => c.method), ["GET", "PATCH"]);
+
+    const plain = setup({ "PATCH /workflows/3/": own });
+    await plain.tools.get("update_workflow")!.callback({ id: 3, name: "renamed", actions: [{ type: 6 }] });
+    assert.deepEqual(plain.calls.map((c) => c.method), ["PATCH"]);
+  });
+});
+
+describe("create_workflow ignores action and trigger ids, through the real input schema", () => {
+  test("ids sent for new triggers and actions never reach Paperless", async () => {
+    const { createServer } = await import("../server");
+    const { Client } = await import("@modelcontextprotocol/client");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/server");
+    const bodies: unknown[] = [];
+    const server = createServer(
+      createMockApi({
+        request: async (_path: string, init: { body?: string } = {}) => {
+          bodies.push(JSON.parse(init.body!));
+          return { id: 1, triggers: [], actions: [] };
+        },
+      }),
+      undefined,
+      { approval: "off" }
+    );
+    const client = new Client({ name: "t", version: "0" }, { capabilities: {} });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    try {
+      await client.callTool({
+        name: "create_workflow",
+        arguments: { name: "copy", triggers: [{ id: 5, type: 2 }], actions: [{ id: 21, type: 1, assign_tags: [1] }] },
+      });
+    } finally {
+      await client.close();
+    }
+    assert.equal(bodies.length, 1);
+    const sent = bodies[0] as { triggers: object[]; actions: object[] };
+    assert.ok(!("id" in sent.triggers[0]) && !("id" in sent.actions[0]), JSON.stringify(sent));
   });
 });

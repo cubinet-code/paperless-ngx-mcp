@@ -111,7 +111,7 @@ export function restoreMaskedWebhookValues<T extends WebhookSettings | null | un
       ? Object.fromEntries(
           Object.entries(incoming).map(([key, value]) => [
             key,
-            isMasked(value) && kept && key in kept ? kept[key] : value,
+            isMasked(value) && kept && Object.hasOwn(kept, key) ? kept[key] : value,
           ])
         )
       : incoming;

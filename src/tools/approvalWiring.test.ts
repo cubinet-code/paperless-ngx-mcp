@@ -508,19 +508,21 @@ describe("workflow settings can't be pointed at another action's row, or keep a 
   test("update_workflow refuses a settings id that isn't the matched stored action's own", async () => {
     // A new action, an action of another workflow, and another action's row in a stored action.
     await refused("update_workflow", { id: 3, actions: [webhookAction(21, OLD_URL), { type: 4, webhook: { id: 71, url: "https://evil.example" } }] }, FOREIGN);
-    await refused("update_workflow", { id: 3, actions: [webhookAction(21, OLD_URL), webhookAction(99, OLD_URL)] }, FOREIGN);
+    await refused("update_workflow", { id: 3, actions: [webhookAction(21, OLD_URL), webhookAction(99, OLD_URL)] }, /Action 99 belongs to another workflow; edit that workflow, or omit the id to add a new action\./);
     await refused("update_workflow", { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ id: 99, url: "https://evil.example" }) }, assignAction(22)] }, FOREIGN);
     await refused("update_workflow", { id: 3, actions: [{ ...webhookAction(22, OLD_URL) }, assignAction(21)] }, FOREIGN);
     await refused("update_workflow", { id: 3, actions: [assignAction(22), { ...emailAction(24, "acct@example.com"), email: mail({ id: 99 }) }] }, FOREIGN);
   });
 
   test("update_workflow refuses a mask that found no stored value: a new, renamed or recased key", async () => {
-    const masked = /Masked header and parameter values can't be copied/;
+    const masked = /only keeps the value stored under exactly the same key on the same action/;
     const send = (changes: Record<string, unknown>) => ({ id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook(changes) }, assignAction(22)] });
     await refused("update_workflow", send({ headers: { Authorization: MASK, "X-New": MASK } }), masked);
     await refused("update_workflow", send({ params: { k: MASK, extra: MASK } }), masked);
     await refused("update_workflow", send({ headers: { authorization: MASK } }), masked);
     await refused("update_workflow", send({ params: { K: MASK } }), masked);
+    // Not an own key of the stored map, even though every object has one by that name.
+    await refused("update_workflow", send({ headers: { constructor: MASK } }), masked);
   });
 });
 

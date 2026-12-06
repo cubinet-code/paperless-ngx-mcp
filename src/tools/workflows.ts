@@ -249,7 +249,7 @@ const hasMaskedWebhookValues = (action: OutboundActionShape) =>
 function refuseMaskedWebhookValues(actions: OutboundActionShape[]): void {
   if (actions.some(hasMaskedWebhookValues)) {
     throw new Error(
-      "Masked header and parameter values can't be copied into a new action — Paperless only stores them on the original. Provide the real values."
+      "A masked header or parameter value (**********) only keeps the value stored under exactly the same key on the same action; it can't be copied into a new action, another key or another action. Provide the real values."
     );
   }
 }
@@ -624,11 +624,31 @@ export function registerWorkflowTools(
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
       const keepPasswords = data.actions?.some((a) => keepsStoredPasswords(a.passwords)) ?? false;
-      if (data.actions && (keepPasswords || data.actions.some(mayBeOutbound))) {
-        const current = await api.request<{ name: string; actions: Array<MaskableAction & OutboundActionShape> }>(
-          `/workflows/${id}/`
-        );
-        // An id that isn't one of this workflow's actions counts as new.
+      const asksOnActions = !!data.actions && (keepPasswords || data.actions.some(mayBeOutbound));
+      const carriesIds = [...(data.actions ?? []), ...(data.triggers ?? [])].some((item) => item.id != null);
+      const current =
+        asksOnActions || carriesIds
+          ? await api.request<{
+              name: string;
+              triggers?: Array<{ id: number }>;
+              actions: Array<MaskableAction & OutboundActionShape>;
+            }>(`/workflows/${id}/`)
+          : undefined;
+      if (current) {
+        // Paperless updates whatever action or trigger id it is given, whichever workflow it belongs to
+        // (they can be shared): only this workflow's own ids may be sent.
+        for (const action of data.actions ?? []) {
+          if (action.id != null && !current.actions.some((a) => a.id === action.id)) {
+            throw new Error(`Action ${action.id} belongs to another workflow; edit that workflow, or omit the id to add a new action.`);
+          }
+        }
+        for (const trigger of data.triggers ?? []) {
+          if (trigger.id != null && !(current.triggers ?? []).some((t) => t.id === trigger.id)) {
+            throw new Error(`Trigger ${trigger.id} belongs to another workflow; edit that workflow, or omit the id to add a new trigger.`);
+          }
+        }
+      }
+      if (current && data.actions && asksOnActions) {
         const storedAction = (action: { id?: number | null }) =>
           action.id == null ? undefined : current.actions.find((a) => a.id === action.id);
         const actions = data.actions.map((action) => {
