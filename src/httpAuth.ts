@@ -8,13 +8,20 @@ export type TokenVerdict = "valid" | "invalid";
 export interface TokenAuthOptions {
   /**
    * Asks Paperless whether a token is good. Resolves "invalid" only when
-   * Paperless refuses the token; throws when it can't tell (outage, 5xx, 429).
+   * Paperless refuses the token; throws when it can't tell (outage, 5xx, 429,
+   * or a 403 from something in front of Paperless).
    */
   verify: (token: string) => Promise<TokenVerdict>;
   /** How long a good token is trusted before Paperless is asked again. */
   cacheTtlMs?: number;
   /** At most this many good tokens are remembered. */
   maxCacheEntries?: number;
+  /**
+   * While every check slot and waiting place is taken, a token Paperless
+   * accepted within this long is still let in, so a flood of bad tokens
+   * can't lock out known users.
+   */
+  staleGoodTtlMs?: number;
   /** How long a refused token is refused without asking Paperless again. */
   badCacheTtlMs?: number;
   /** At most this many refused tokens are remembered (apart from the good ones). */
@@ -39,8 +46,9 @@ export function paperlessTokenVerifier(baseUrl: string): (token: string) => Prom
       await new PaperlessAPI(baseUrl, token, VERIFY_DEADLINE_MS).request("/profile/");
       return "valid";
     } catch (err) {
-      const status = (err as { status?: number }).status;
-      if (status === 401 || status === 403) return "invalid";
+      // Only Paperless's own 401 means a bad token. A 403 can come from a
+      // proxy or WAF in front of it; caching that would lock a good token out.
+      if ((err as { status?: number }).status === 401) return "invalid";
       throw err;
     }
   };
@@ -84,26 +92,36 @@ function remember(map: Map<string, number>, key: string, until: number, max: num
  *
  * Paperless sees at most `maxConcurrentChecks` checks at once; up to
  * `maxQueuedChecks` more wait in arrival order, and past that a request gets
- * 503. Good and refused tokens are remembered by hash in separate maps, so a
- * flood of bad tokens never pushes a good one out.
+ * 503, unless Paperless accepted that token within `staleGoodTtlMs`. Good and
+ * refused tokens are remembered by hash in separate maps, so a flood of bad
+ * tokens never pushes a good one out.
  */
 export function createTokenAuth({
   verify,
   cacheTtlMs = 60_000,
   maxCacheEntries = 1000,
+  staleGoodTtlMs = 5 * 60_000,
   badCacheTtlMs = 30_000,
   maxBadCacheEntries = 1000,
   maxConcurrentChecks = 8,
   maxQueuedChecks = 64,
 }: TokenAuthOptions): RequestHandler {
-  const goodUntil = new Map<string, number>();
+  /** When Paperless last accepted each token (by hash): fresh for cacheTtlMs, kept for staleGoodTtlMs. */
+  const goodAt = new Map<string, number>();
   const badUntil = new Map<string, number>();
   /** Checks running or waiting, by token hash. */
   const checks = new Map<string, Check>();
   const queue: Check[] = [];
   let running = 0;
-  /** Upstream statuses already logged: each is logged once, not per request. */
-  const loggedStatuses = new Set<number>();
+  /** Kinds of failure already logged (upstream status or error code): each is logged once, not per request. */
+  const loggedKinds = new Set<string>();
+  const MAX_LOGGED_KINDS = 100;
+  /** True the first time a kind is seen, so it is logged once. */
+  const firstOfKind = (kind: string) => {
+    if (loggedKinds.has(kind) || loggedKinds.size >= MAX_LOGGED_KINDS) return false;
+    loggedKinds.add(kind);
+    return true;
+  };
 
   const start = (check: Check) => {
     check.started = true;
@@ -112,8 +130,9 @@ export function createTokenAuth({
       .then((verdict) => {
         if (verdict === "valid") {
           badUntil.delete(check.hash);
-          remember(goodUntil, check.hash, Date.now() + cacheTtlMs, maxCacheEntries);
+          remember(goodAt, check.hash, Date.now(), maxCacheEntries);
         } else {
+          goodAt.delete(check.hash);
           remember(badUntil, check.hash, Date.now() + badCacheTtlMs, maxBadCacheEntries);
         }
         return verdict;
@@ -130,15 +149,18 @@ export function createTokenAuth({
   /** The answer for `token`, from a cache or a (shared) check. */
   const join = (token: string, hash: string): Check | TokenVerdict => {
     const now = Date.now();
-    const good = goodUntil.get(hash);
-    if (good !== undefined && good > now) return "valid";
+    const verifiedAt = goodAt.get(hash);
+    const age = verifiedAt === undefined ? Infinity : now - verifiedAt;
+    if (age < cacheTtlMs) return "valid";
+    if (age >= staleGoodTtlMs) goodAt.delete(hash);
     const bad = badUntil.get(hash);
     if (bad !== undefined && bad > now) return "invalid";
-    goodUntil.delete(hash);
     badUntil.delete(hash);
     let check = checks.get(hash);
     if (!check) {
       if (running >= maxConcurrentChecks && queue.length >= maxQueuedChecks) {
+        // Known users get in on their recent check rather than queue behind a flood.
+        if (age < staleGoodTtlMs) return "valid";
         throw new ChecksBusyError("too many token checks in flight");
       }
       let resolve!: Check["resolve"];
@@ -170,8 +192,7 @@ export function createTokenAuth({
     const status = (err as { status?: number }).status;
     if (typeof status === "number") {
       // Only the status and a fixed hint: Paperless's text could echo anything.
-      if (loggedStatuses.has(status)) return;
-      loggedStatuses.add(status);
+      if (!firstOfKind(`status ${status}`)) return;
       console.error(
         status === 400
           ? "Paperless answered 400 to the token check; if PAPERLESS_URL uses an internal host name, add it to Paperless's PAPERLESS_ALLOWED_HOSTS."
@@ -179,7 +200,11 @@ export function createTokenAuth({
       );
       return;
     }
-    console.error("Token check failed:", err instanceof Error ? err.message : err);
+    // No status: Paperless couldn't be reached or didn't answer in time.
+    const message = err instanceof Error ? err.message : String(err);
+    const code = (err as { code?: unknown }).code;
+    if (!firstOfKind(typeof code === "string" ? `code ${code}` : `message ${message}`)) return;
+    console.error("Token check failed:", message);
   };
 
   return (req: Request, res: Response, next: NextFunction) => {

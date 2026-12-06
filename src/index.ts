@@ -109,7 +109,7 @@ if (!insecureHttpAllowed) {
   }
   if (parsed?.protocol === "http:" && !LOOPBACK_URL_HOSTS.has(parsed.hostname)) {
     fail(
-      "PAPERLESS_URL uses http://, so your Paperless token would travel unencrypted. Use https://, or if this is a trusted private link (e.g. a Kubernetes service), set PAPERLESS_ALLOW_INSECURE_HTTP=true."
+      "PAPERLESS_URL uses http://, so your Paperless token would travel unencrypted. Use https://, or if this is a trusted private link (e.g. a Kubernetes service), set PAPERLESS_ALLOW_INSECURE_HTTP=true. (Or --allowInsecureHttp; in Claude Desktop the extension's \"Allow insecure HTTP\" setting.)"
     );
   }
 }

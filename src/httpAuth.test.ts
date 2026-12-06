@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import express from "express";
-import { createTokenAuth, type TokenAuthOptions, type TokenVerdict } from "./httpAuth";
+import { createTokenAuth, paperlessTokenVerifier, type TokenAuthOptions, type TokenVerdict } from "./httpAuth";
 
 async function serve(verify: (token: string) => Promise<TokenVerdict>, options: Partial<TokenAuthOptions> = {}) {
   const calls: string[] = [];
@@ -244,10 +244,96 @@ describe("createTokenAuth", () => {
     }
   });
 
+  test("a token verified good in the last 5 minutes is still let in while the checks are full", { timeout: 10_000 }, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 0 });
+    const { verify: slow, release } = gated();
+    const { server, call, calls, counts } = await serve(async (token) => (token === "good" ? "valid" : slow()), {
+      maxConcurrentChecks: 1,
+      maxQueuedChecks: 1,
+    });
+    servers.push(server);
+    assert.equal((await call("Bearer good")).status, 200);
+    t.mock.timers.tick(61_000); // past the 60 s good cache
+    const flood = [call("Bearer flood-1"), call("Bearer flood-2")];
+    try {
+      await waitFor(() => counts.arrived === 3);
+      assert.equal((await call("Bearer stranger")).status, 503, "the checks are full");
+      assert.equal((await call("Bearer good")).status, 200, "a recently good token isn't locked out by the flood");
+      t.mock.timers.tick(4 * 60_000); // now more than 5 minutes since it was verified
+      assert.equal((await call("Bearer good")).status, 503);
+    } finally {
+      release();
+    }
+    await Promise.all(flood);
+    assert.deepEqual(calls, ["good", "flood-1", "flood-2"], "the stale entry was used, Paperless wasn't asked again");
+  });
+
+  test("a stale good entry is dropped once Paperless refuses the token", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 0 });
+    let valid = true;
+    const { verify: slow, release } = gated();
+    const { server, call, counts } = await serve(async (token) => (token === "good" ? (valid ? "valid" : "invalid") : slow()), {
+      maxConcurrentChecks: 1,
+      maxQueuedChecks: 1,
+    });
+    servers.push(server);
+    await call("Bearer good");
+    t.mock.timers.tick(61_000);
+    valid = false;
+    assert.equal((await call("Bearer good")).status, 401, "revoked");
+    t.mock.timers.tick(31_000); // past the bad cache too
+    const flood = [call("Bearer flood-1"), call("Bearer flood-2")];
+    try {
+      await waitFor(() => counts.arrived === 4);
+      assert.equal((await call("Bearer good")).status, 503, "no stale entry left to fall back on");
+    } finally {
+      release();
+    }
+    await Promise.all(flood);
+  });
+
+  test("failures without a status are logged once per kind", async (t) => {
+    const logged: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => logged.push(args.map(String).join(" ")));
+    let code = "ECONNREFUSED";
+    const { server, call } = await serve(async () => {
+      throw Object.assign(new Error(`connect ${code} 10.0.0.1:8000`), { code });
+    });
+    servers.push(server);
+    for (const token of ["a", "b", "c"]) assert.equal((await call(`Bearer ${token}`)).status, 503);
+    code = "ETIMEDOUT";
+    for (const token of ["d", "e"]) assert.equal((await call(`Bearer ${token}`)).status, 503);
+    assert.equal(logged.length, 2, logged.join("\n"));
+    assert.match(logged[0], /ECONNREFUSED/);
+    assert.match(logged[1], /ETIMEDOUT/);
+  });
+
   test("an unauthenticated request is refused before its body is read", async () => {
     const { server, call } = await serve(async () => "valid");
     servers.push(server);
     const res = await call(undefined, "x".repeat(2 * 1024 * 1024));
     assert.equal(res.status, 401);
+  });
+});
+
+describe("paperlessTokenVerifier", () => {
+  test("only a 401 means the token is bad; a 403 (a proxy, a WAF) is an error", async () => {
+    const app = express();
+    app.use((req, res) => {
+      const status = Number(String(req.headers.authorization).slice("Token ".length));
+      res.status(status).json({ detail: "x" });
+    });
+    const server = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const verify = paperlessTokenVerifier(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+      assert.equal(await verify("200"), "valid");
+      assert.equal(await verify("401"), "invalid");
+      await assert.rejects(() => verify("403"), (err: Error & { status?: number }) => err.status === 403);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
   });
 });
