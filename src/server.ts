@@ -126,7 +126,7 @@ This server's access profile is "${profile}". ${PROFILE_NOTES[profile]}${
   registerShareLinkTools(tools, api, gate);
   registerWorkflowTools(tools, api, gate);
   registerMailTools(tools, api, gate);
-  registerSystemTools(tools, api, { version, profile, approval });
+  registerSystemTools(tools, api, gate, { version, profile, approval });
   registerPrompts(server);
 
   return server;

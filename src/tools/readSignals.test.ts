@@ -52,7 +52,8 @@ describe("binary read tools pass the request's abort signal", () => {
           seen = options.signal;
           return { data: Buffer.from("x") };
         },
-      })
+      }),
+      confirmOnly
     );
     const c = ctx();
     await tools.get("download_documents_bulk")!.callback({ documents: [1] }, c);

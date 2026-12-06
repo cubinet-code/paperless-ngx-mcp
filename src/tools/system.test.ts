@@ -2,9 +2,10 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { CLIENT_CAPABILITIES_META_KEY, InMemoryTransport, isInputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
+import { approvalStateVerify, createApprovalGate, type ApprovalGate, type ApprovalRequest } from "../approval";
 import { registerSystemTools } from "./system";
-import { createMockServer, createMockApi, getTextContent } from "./test-helpers";
+import { createMockServer, createMockApi, getTextContent, confirmOnly } from "./test-helpers";
 
 describe("delete_document tool", () => {
   test("requires confirm=true", async () => {
@@ -12,7 +13,7 @@ describe("delete_document tool", () => {
     const api = createMockApi({
       deleteDocument: async () => {},
     });
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
 
     const tool = tools.get("delete_document")!;
     await assert.rejects(
@@ -32,7 +33,7 @@ describe("delete_document tool", () => {
         deletedId = id;
       },
     });
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
 
     const tool = tools.get("delete_document")!;
     const result = await tool.callback({ id: 42, confirm: true });
@@ -45,7 +46,7 @@ describe("delete_document_note tool", () => {
   test("requires confirm=true", async () => {
     const { server, tools } = createMockServer();
     const api = createMockApi();
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
 
     const tool = tools.get("delete_document_note")!;
     await assert.rejects(
@@ -66,7 +67,7 @@ describe("delete_document_note tool", () => {
         return {};
       },
     });
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
 
     const tool = tools.get("delete_document_note")!;
     await tool.callback({ id: 5, note_id: 10, confirm: true });
@@ -78,55 +79,101 @@ describe("delete_document_note tool", () => {
 });
 
 describe("empty_trash tool", () => {
-  test("requires confirm=true", async () => {
-    const { server, tools } = createMockServer();
-    const api = createMockApi();
-    registerSystemTools(server, api);
+  const DECLINED = { content: [{ type: "text" as const, text: "Not approved — nothing was changed." }] };
+  const trashed = (id: number) => ({ id, title: `Trashed ${id}`, content: "long OCR text", original_file_name: `scan-${id}.pdf`, added: "2026-01-02T10:00:00Z" });
 
-    const tool = tools.get("empty_trash")!;
-    await assert.rejects(
-      () => tool.callback({ confirm: false }),
-      (err: Error) => {
-        assert.match(err.message, /[Cc]onfirmation required/);
-        return true;
-      }
+  /** A Paperless trash holding `ids`; records the empty requests and the gate's questions. */
+  function setup(ids: number[], verdict: Awaited<ReturnType<ApprovalGate>> = "approved", gate?: ApprovalGate) {
+    const trash = { ids: [...ids] };
+    const posts: unknown[] = [];
+    const requests: ApprovalRequest[] = [];
+    const recording: ApprovalGate = async (_ctx, request) => {
+      requests.push(request);
+      return verdict;
+    };
+    const { server, tools } = createMockServer();
+    registerSystemTools(
+      server,
+      createMockApi({
+        request: async (path: string, init: { method?: string; body?: string } = {}) => {
+          if (init.method === "POST") {
+            posts.push(JSON.parse(init.body!));
+            return { result: "OK" };
+          }
+          assert.match(path, /^\/trash\/\?/);
+          const params = new URLSearchParams(path.split("?")[1]);
+          const size = Number(params.get("page_size"));
+          const page = Number(params.get("page") ?? 1);
+          const results = trash.ids.slice((page - 1) * size, page * size).map(trashed);
+          return { count: trash.ids.length, next: page * size < trash.ids.length ? "more" : null, previous: null, results };
+        },
+      }),
+      gate ?? recording
     );
+    const call = (args: Record<string, unknown>, ctx?: unknown) => tools.get("empty_trash")!.callback(args, ctx);
+    return { call, posts, requests, trash, tools };
+  }
+
+  test("requires confirm=true", async () => {
+    const { call, requests, posts } = setup([1]);
+    await assert.rejects(() => call({ confirm: false }), /[Cc]onfirmation required/);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(posts, []);
   });
 
-  test("uses 'empty' action (not 'delete')", async () => {
-    let sentBody: any;
-    const { server, tools } = createMockServer();
-    const api = createMockApi({
-      request: async (_path: string, opts: any) => {
-        sentBody = JSON.parse(opts.body);
-        return {};
-      },
-    });
-    registerSystemTools(server, api);
-
-    const tool = tools.get("empty_trash")!;
-    await tool.callback({ documents: [1, 2], confirm: true });
-
-    assert.equal(sentBody.action, "empty");
-    assert.notEqual(sentBody.action, "delete");
+  test("emptying the whole trash asks with the count and five titles, then deletes exactly the listed ids", async () => {
+    const { call, posts, requests } = setup([1, 2, 3, 4, 5, 6, 7]);
+    await call({ confirm: true });
+    assert.equal(requests.length, 1);
+    const summary = requests[0].summary.join("\n");
+    assert.match(summary, /Permanently delete 7 documents/);
+    for (const id of [1, 2, 3, 4, 5]) assert.ok(summary.includes(`Document ${id}: "Trashed ${id}"`), summary);
+    assert.ok(!summary.includes("Trashed 6"), summary);
+    assert.match(summary, /and 2 more/);
+    assert.deepEqual(posts, [{ action: "empty", documents: [1, 2, 3, 4, 5, 6, 7] }]);
   });
 
-  test("allows omitting documents array (empty entire trash)", async () => {
-    let sentBody: any;
-    const { server, tools } = createMockServer();
-    const api = createMockApi({
-      request: async (_path: string, opts: any) => {
-        sentBody = JSON.parse(opts.body);
-        return {};
-      },
-    });
-    registerSystemTools(server, api);
+  test("named documents: uses 'empty' (not 'delete') and only those ids", async () => {
+    const { call, posts, requests } = setup([1, 2, 3]);
+    await call({ documents: [2, 1], confirm: true });
+    assert.match(requests[0].summary.join("\n"), /Permanently delete 2 documents/);
+    assert.deepEqual(posts, [{ action: "empty", documents: [1, 2] }]);
+  });
 
-    const tool = tools.get("empty_trash")!;
-    await tool.callback({ confirm: true });
+  test("a named document that isn't in the trash is refused before the prompt", async () => {
+    const { call, posts, requests } = setup([1]);
+    await assert.rejects(() => call({ documents: [1, 99], confirm: true }), /99.*not in the trash/);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(posts, []);
+  });
 
-    assert.equal(sentBody.action, "empty");
-    assert.equal(sentBody.documents, undefined);
+  test("declined: nothing is deleted", async () => {
+    const { call, posts } = setup([1, 2], DECLINED);
+    assert.deepEqual(await call({ confirm: true }), DECLINED);
+    assert.deepEqual(posts, []);
+  });
+
+  test("an empty trash needs no prompt and deletes nothing", async () => {
+    const { call, posts, requests } = setup([]);
+    const result = await call({ confirm: true });
+    assert.equal(requests.length, 0);
+    assert.deepEqual(posts, []);
+    assert.match(JSON.stringify(result), /trash is empty/i);
+  });
+
+  test("the approving round deletes the documents the prompt counted, not those trashed since", async () => {
+    const capable = { [CLIENT_CAPABILITIES_META_KEY]: { elicitation: { form: {} } } };
+    const firstRound = { mcpReq: { envelope: capable, requestState: () => undefined } } as unknown as ServerContext;
+    const { call, posts, trash } = setup([1, 2], "approved", createApprovalGate("ask", undefined, () => undefined));
+    const prompt = (await call({ confirm: true }, firstRound)) as unknown;
+    assert.ok(isInputRequiredResult(prompt));
+    trash.ids.push(3, 4, 5);
+    const decoded = await approvalStateVerify(prompt.requestState!, firstRound);
+    await call(
+      { confirm: true },
+      { mcpReq: { envelope: capable, requestState: () => decoded, inputResponses: { approve: { action: "accept", content: { approve: true } } } } }
+    );
+    assert.deepEqual(posts, [{ action: "empty", documents: [1, 2] }]);
   });
 });
 
@@ -147,7 +194,7 @@ describe("list_tasks tool", () => {
         return page([]);
       },
     });
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
 
     await tools.get("list_tasks")!.callback({
       status: "success",
@@ -170,7 +217,7 @@ describe("list_tasks tool", () => {
         return page(tasks);
       },
     });
-    registerSystemTools(server, api);
+    registerSystemTools(server, api, confirmOnly);
     const tool = tools.get("list_tasks")!;
 
     const result = await tool.callback({ limit: 5 });
@@ -183,7 +230,7 @@ describe("list_tasks tool", () => {
 
   test("task_type accepts apply_ai_suggestions and the 2.x-only filters are gone", () => {
     const { server, tools } = createMockServer();
-    registerSystemTools(server, createMockApi({}));
+    registerSystemTools(server, createMockApi({}), confirmOnly);
     const shape = tools.get("list_tasks")!.schema as z.ZodRawShape;
 
     assert.doesNotThrow(() =>
@@ -204,7 +251,7 @@ describe("task insight tools", () => {
         calledPath = path;
         return [];
       },
-    }));
+    }), confirmOnly);
 
     await tools.get("get_task_summary")!.callback({ days: 7, task_type: "consume_file" });
 
@@ -222,7 +269,7 @@ describe("list_trash tool", () => {
         previous: null,
         results: [{ id: 5, title: "old scan", deleted_at: "2026-09-01", content: "x".repeat(50_000) }],
       }),
-    }));
+    }), confirmOnly);
 
     const result = await tools.get("list_trash")!.callback({});
     const body = getTextContent(result) as { count: number; results: Array<Record<string, unknown>> };
@@ -242,7 +289,7 @@ describe("get_filing_options", () => {
       getDocumentTypes: async () => page([{ id: 8, name: "Gutschrift" }, { id: 3, name: "Angebot" }]),
       getStoragePaths: async () => page([{ id: 1, name: "Archiv", path: "{title}" }]),
       getCustomFields: async () => page([{ id: 4, name: "Betrag", data_type: "monetary", extra_data: {} }]),
-    }));
+    }), confirmOnly);
 
     const body = getTextContent(await tools.get("get_filing_options")!.callback({}));
 
@@ -262,6 +309,7 @@ describe("get_system_status tool", () => {
     registerSystemTools(
       server,
       createMockApi({ request: async (path: string) => (path === "/status/" ? { pngx_version: "3.5.1" } : {}) }),
+      confirmOnly,
       { version: "9.9.9", profile: "organize", approval: "off" }
     );
 

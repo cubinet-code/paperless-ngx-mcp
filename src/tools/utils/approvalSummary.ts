@@ -24,6 +24,18 @@ const LISTED_DOCUMENTS = 5;
 const documentLine = (id: number, title: string | undefined) =>
   `Document ${id}: ${title === undefined ? "(title unavailable)" : quoteUntrusted(title)}`;
 
+/** One line per document (id and quoted title) for the first `limit` of `docs`, then how many more. */
+export function describeDocuments(
+  docs: Array<{ id: number; title: string }>,
+  total = docs.length,
+  limit = LISTED_DOCUMENTS
+): string[] {
+  const shown = docs.slice(0, limit);
+  const lines = shown.map((d) => documentLine(d.id, d.title));
+  if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
+  return lines;
+}
+
 /**
  * Fetches the titles of `ids` (the first `limit` of them) and describes them.
  * An id Paperless doesn't return is still listed, marked as unavailable.

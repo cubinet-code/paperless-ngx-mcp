@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { MAX_BULK_DOWNLOAD_BYTES, registerSystemTools } from "./system";
-import { createMockServer } from "./test-helpers";
+import { createMockServer, confirmOnly } from "./test-helpers";
 
 describe("download_documents_bulk size ceiling", () => {
   // A Paperless that streams a ZIP without Content-Length and never stops.
@@ -30,7 +30,7 @@ describe("download_documents_bulk size ceiling", () => {
 
   test("an answer past the ceiling is cut off and refused, naming the limit", { timeout: 30_000 }, async () => {
     const { server: mcp, tools } = createMockServer();
-    registerSystemTools(mcp, new PaperlessAPI(`http://127.0.0.1:${port}`, "t"));
+    registerSystemTools(mcp, new PaperlessAPI(`http://127.0.0.1:${port}`, "t"), confirmOnly);
     await assert.rejects(
       () => tools.get("download_documents_bulk")!.callback({ documents: [1, 2] }),
       (err: Error) => {

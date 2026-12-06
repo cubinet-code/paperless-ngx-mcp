@@ -74,7 +74,7 @@ export function createHarness(
   registerShareLinkTools(server, api, approval);
   registerWorkflowTools(server, api, approval);
   registerMailTools(server, api, approval);
-  registerSystemTools(server, api, { version, profile: "full", approval: "ask" });
+  registerSystemTools(server, api, approval, { version, profile: "full", approval: "ask" });
 
   async function callToolRaw(
     name: string,

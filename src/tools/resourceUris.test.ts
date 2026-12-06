@@ -69,7 +69,7 @@ describe("binary tool results carry absolute resource URIs", () => {
 
   test("download_documents_bulk", async () => {
     const { server, tools } = createMockServer();
-    registerSystemTools(server, createMockApi({ requestRaw: async () => ({ data: Buffer.from([3]) }) }));
+    registerSystemTools(server, createMockApi({ requestRaw: async () => ({ data: Buffer.from([3]) }) }), confirmOnly);
     const res = resource(await tools.get("download_documents_bulk")!.callback({ documents: [1, 2] }));
     assert.equal(res.uri, "paperless://files/bulk-download.zip");
     assert.equal(res.mimeType, "application/zip");

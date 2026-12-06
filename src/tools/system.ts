@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
-import type { ApprovalMode } from "../approval";
+import { approveSelection, isApprovedSelection, MAX_SELECTED_IDS, type ApprovalGate, type ApprovalMode } from "../approval";
 import type { Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
+import { describeDocuments } from "./utils/approvalSummary";
 import { arrayNotEmpty } from "./utils/empty";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
@@ -29,7 +30,19 @@ export interface McpServerStatus {
 /** Largest ZIP download_documents_bulk takes in; past it the download is cut off and refused. */
 export const MAX_BULK_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 
-export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpServer?: McpServerStatus) {
+interface TrashedDocument {
+  id: number;
+  title: string;
+  original_file_name?: string | null;
+  added?: string;
+}
+
+export function registerSystemTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  approval: ApprovalGate,
+  mcpServer?: McpServerStatus
+) {
   server.registerTool(
     "get_statistics",
     {
@@ -276,21 +289,55 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpSer
   server.registerTool(
     "empty_trash",
     {
-      description: "⚠️ DESTRUCTIVE: Permanently delete documents from the trash, or empty the entire trash. This action is irreversible.",
+      description: "⚠️ DESTRUCTIVE: Permanently delete documents from the trash, or empty the entire trash. This action is irreversible. Asks for approval first, showing how many documents and the first titles; exactly the documents it showed are deleted, not ones trashed while the prompt was open.",
       inputSchema: z.object({
         documents: z.array(z.number()).optional().transform(arrayNotEmpty).describe("Array of document IDs to permanently delete. If omitted, empties the entire trash."),
         confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
       }),
       annotations: Annotations.DELETE,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
       requireConfirm(args.confirm);
+      // Permanent deletion of many documents: a person approves the documents
+      // in the trash now, and exactly those are deleted (by id).
+      let trashed: TrashedDocument[] = [];
+      const approved = await approveSelection(approval, ctx, {
+        tool: "empty_trash",
+        args,
+        resolve: async () => {
+          // /trash/ ignores `fields`, so drop the content as the pages arrive.
+          trashed = await fetchAllPages(async (qs) => {
+            const page = await api.request<PaginatedResponse<TrashedDocument & { content?: unknown }>>(`/trash/?${qs}`);
+            return { ...page, results: (page.results ?? []).map(({ id, title, original_file_name, added }) => ({ id, title, original_file_name, added })) };
+          });
+          const inTrash = new Set(trashed.map((d) => d.id));
+          const missing = (args.documents ?? []).filter((id) => !inTrash.has(id));
+          if (missing.length > 0) {
+            throw new Error(`Document(s) ${missing.join(", ")} are not in the trash; nothing was deleted.`);
+          }
+          const ids = args.documents ?? trashed.map((d) => d.id);
+          if (ids.length > MAX_SELECTED_IDS) {
+            throw new Error(
+              `The trash holds ${ids.length} documents; one approval covers at most ${MAX_SELECTED_IDS.toLocaleString("en-US")}. Pass \`documents\` to empty it in parts. Nothing was deleted.`
+            );
+          }
+          return ids;
+        },
+        describe: async (ids) => {
+          const byId = new Map(trashed.map((d) => [d.id, d]));
+          return [
+            `Permanently delete ${ids.length} document${ids.length === 1 ? "" : "s"} from the trash (this can't be undone):`,
+            ...describeDocuments(ids.map((id) => byId.get(id)!), ids.length),
+          ];
+        },
+      });
+      if (!isApprovedSelection(approved)) return approved;
+      if (approved.ids.length === 0) {
+        return { content: [{ type: "text", text: JSON.stringify({ result: "The trash is empty; nothing was deleted." }) }] };
+      }
       const response = await api.request("/trash/", {
         method: "POST",
-        body: JSON.stringify({
-          action: "empty",
-          ...(args.documents && { documents: args.documents }),
-        }),
+        body: JSON.stringify({ action: "empty", documents: approved.ids }),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],

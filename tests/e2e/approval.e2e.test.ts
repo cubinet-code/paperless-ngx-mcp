@@ -282,6 +282,24 @@ describe("approval of critical actions (e2e)", () => {
     assert.equal(await owner(late.id), ownerBefore, "the late match was left alone");
   });
 
+  test("empty_trash asks, naming the documents; declined, they stay; approved, exactly those go", async () => {
+    const { token } = await seed();
+    const trashed = await seedDocument(token, "approval-trash");
+    await harness.callTool("delete_document", { id: trashed.id, confirm: true });
+    const inTrash = async () =>
+      (await harness.api.request<{ results: Array<{ id: number }> }>("/trash/?page_size=100000")).results.map((d) => d.id);
+
+    const declined = await callWithAnswer(harness, "empty_trash", { documents: [trashed.id], confirm: true }, { action: "decline" });
+    assert.ok(declined.prompt.includes("Permanently delete 1 document from the trash"), declined.prompt);
+    assert.ok(declined.prompt.includes(`Document ${trashed.id}: "${trashed.title}"`), declined.prompt);
+    assert.equal(text(declined.result), NOT_APPROVED);
+    assert.ok((await inTrash()).includes(trashed.id), "still in the trash");
+
+    const approved = await callWithAnswer(harness, "empty_trash", { documents: [trashed.id], confirm: true }, { action: "accept", content: { approve: true } });
+    assert.equal(approved.result.isError, undefined, text(approved.result));
+    await eventually(async () => (!(await inTrash()).includes(trashed.id) ? true : undefined));
+  });
+
   describe("mail logins", () => {
     const stamp = `${Date.now()}`;
     const LOGIN = { imap_server: "imap.example.invalid", imap_port: 993, imap_security: 2, username: "e2e-user" };
