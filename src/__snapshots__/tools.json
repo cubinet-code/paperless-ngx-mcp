@@ -1,0 +1,414 @@
+{
+  "acknowledge_tasks": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "create_correspondent": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_custom_field": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_document_note": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_document_type": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_mail_account": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "create_mail_rule": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": true
+  },
+  "create_saved_view": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_share_link": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "create_share_link_bundle": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "create_storage_path": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_tag": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "create_workflow": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "create_workflow_action": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "create_workflow_trigger": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "delete_correspondent": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_custom_field": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_document": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_document_note": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_document_type": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_document_version": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_mail_account": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_mail_rule": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_saved_view": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_share_link": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_share_link_bundle": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_storage_path": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_tag": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_workflow": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_workflow_action": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_workflow_trigger": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "download_document": {
+    "readOnlyHint": true
+  },
+  "download_documents_bulk": {
+    "readOnlyHint": true
+  },
+  "edit_correspondents_bulk": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "edit_custom_fields_bulk": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "edit_document_types_bulk": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "edit_documents_bulk": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": true
+  },
+  "edit_tags_bulk": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "email_document": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "empty_trash": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "get_correspondent": {
+    "readOnlyHint": true
+  },
+  "get_custom_field": {
+    "readOnlyHint": true
+  },
+  "get_document": {
+    "readOnlyHint": true
+  },
+  "get_document_ai_suggestions": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+  },
+  "get_document_content": {
+    "readOnlyHint": true
+  },
+  "get_document_history": {
+    "readOnlyHint": true
+  },
+  "get_document_metadata": {
+    "readOnlyHint": true
+  },
+  "get_document_preview": {
+    "readOnlyHint": true
+  },
+  "get_document_suggestions": {
+    "readOnlyHint": true
+  },
+  "get_document_thumbnail": {
+    "readOnlyHint": true
+  },
+  "get_document_type": {
+    "readOnlyHint": true
+  },
+  "get_filing_options": {
+    "readOnlyHint": true
+  },
+  "get_mail_account": {
+    "readOnlyHint": true
+  },
+  "get_mail_rule": {
+    "readOnlyHint": true
+  },
+  "get_next_asn": {
+    "readOnlyHint": true
+  },
+  "get_saved_view": {
+    "readOnlyHint": true
+  },
+  "get_share_link": {
+    "readOnlyHint": true
+  },
+  "get_share_link_bundle": {
+    "readOnlyHint": true
+  },
+  "get_statistics": {
+    "readOnlyHint": true
+  },
+  "get_storage_path": {
+    "readOnlyHint": true
+  },
+  "get_system_status": {
+    "readOnlyHint": true
+  },
+  "get_tag": {
+    "readOnlyHint": true
+  },
+  "get_task_status_counts": {
+    "readOnlyHint": true
+  },
+  "get_task_summary": {
+    "readOnlyHint": true
+  },
+  "get_workflow": {
+    "readOnlyHint": true
+  },
+  "get_workflow_action": {
+    "readOnlyHint": true
+  },
+  "get_workflow_trigger": {
+    "readOnlyHint": true
+  },
+  "list_active_tasks": {
+    "readOnlyHint": true
+  },
+  "list_correspondents": {
+    "readOnlyHint": true
+  },
+  "list_custom_fields": {
+    "readOnlyHint": true
+  },
+  "list_document_notes": {
+    "readOnlyHint": true
+  },
+  "list_document_share_links": {
+    "readOnlyHint": true
+  },
+  "list_document_types": {
+    "readOnlyHint": true
+  },
+  "list_documents": {
+    "readOnlyHint": true
+  },
+  "list_mail_accounts": {
+    "readOnlyHint": true
+  },
+  "list_mail_rules": {
+    "readOnlyHint": true
+  },
+  "list_saved_views": {
+    "readOnlyHint": true
+  },
+  "list_share_link_bundles": {
+    "readOnlyHint": true
+  },
+  "list_share_links": {
+    "readOnlyHint": true
+  },
+  "list_storage_paths": {
+    "readOnlyHint": true
+  },
+  "list_tags": {
+    "readOnlyHint": true
+  },
+  "list_tasks": {
+    "readOnlyHint": true
+  },
+  "list_trash": {
+    "readOnlyHint": true
+  },
+  "list_workflow_actions": {
+    "readOnlyHint": true
+  },
+  "list_workflow_triggers": {
+    "readOnlyHint": true
+  },
+  "list_workflows": {
+    "readOnlyHint": true
+  },
+  "merge_documents_as_versions": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "post_document": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
+  "process_mail_account": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "rebuild_share_link_bundle": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "restore_from_trash": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "search_autocomplete": {
+    "readOnlyHint": true
+  },
+  "search_documents": {
+    "readOnlyHint": true
+  },
+  "test_mail_account": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "test_storage_path": {
+    "readOnlyHint": true
+  },
+  "update_correspondent": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_custom_field": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_document": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_document_type": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_document_version": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_mail_account": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "update_mail_rule": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": true
+  },
+  "update_saved_view": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_storage_path": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_tag": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "update_workflow": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "update_workflow_action": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  },
+  "update_workflow_trigger": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "upload_document_version": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}
