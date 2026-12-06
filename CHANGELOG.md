@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.5.2] — 2026-12-07
 
 Hardens the server against what a malicious document or a misbehaving client can make the assistant do. **Most installs need no new settings**, but read the breaking changes below.
 
