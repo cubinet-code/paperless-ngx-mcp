@@ -10,6 +10,7 @@ import { paperlessTokenVerifier } from "./httpAuth";
 import { MAX_SESSIONS, MAX_SESSIONS_PER_TOKEN, SESSION_IDLE_MINUTES } from "./httpSessions";
 import { parseProfile, type Profile } from "./profiles";
 import { createServer } from "./server";
+import { isPrivateNetworkHost } from "./tools/utils/hostAddress";
 
 const {
   values: {
@@ -96,8 +97,10 @@ if (!resolvedBaseUrl) {
   );
 }
 
-// Every Paperless call carries a token, so a cleartext URL is only for the
-// local machine, or a private link the operator vouches for.
+// Every Paperless call carries a token. A cleartext URL is fine for this
+// machine, works with a warning for a host that by its form is on a private
+// network (as LAN and in-cluster installs always have), and needs the
+// operator's opt-in for any host that may be public.
 const insecureHttpAllowed =
   allowInsecureHttp || (process.env.PAPERLESS_ALLOW_INSECURE_HTTP ?? "").toLowerCase() === "true";
 if (!insecureHttpAllowed) {
@@ -108,8 +111,14 @@ if (!insecureHttpAllowed) {
     // Not a URL: the first Paperless call reports it.
   }
   if (parsed?.protocol === "http:" && !LOOPBACK_URL_HOSTS.has(parsed.hostname)) {
-    fail(
-      "PAPERLESS_URL uses http://, so your Paperless token would travel unencrypted. Use https://, or if this is a trusted private link (e.g. a Kubernetes service), set PAPERLESS_ALLOW_INSECURE_HTTP=true. (Or --allowInsecureHttp; in Claude Desktop the extension's \"Allow insecure HTTP\" setting.)"
+    const host = parsed.hostname;
+    if (!isPrivateNetworkHost(host)) {
+      fail(
+        `PAPERLESS_URL uses http:// to ${host}, which may be a public host, so your Paperless token would travel unencrypted. Use https://. Without a setting, http:// is only accepted for localhost, private IP addresses, single-label host names (e.g. a Kubernetes service "paperless") and names ending in .local, .lan, .internal or .home.arpa. If this host is on a network you trust, set PAPERLESS_ALLOW_INSECURE_HTTP=true (or --allowInsecureHttp; in Claude Desktop the extension's "Allow insecure HTTP" setting).`
+      );
+    }
+    console.error(
+      `Warning: PAPERLESS_URL uses http:// to ${host}, a private-network host, so your Paperless token travels unencrypted on that network. Use https:// if others can watch that traffic. Set PAPERLESS_ALLOW_INSECURE_HTTP=true to accept this and hide the warning.`
     );
   }
 }

@@ -52,3 +52,30 @@ export function isLocalOrPrivateHost(host: string): boolean {
   const mapped = v6.slice(0, 5).every((g) => g === 0) && v6[5] === 0xffff;
   return mapped && isPrivateIPv4([v6[6] >> 8, v6[6] & 0xff, v6[7] >> 8, v6[7] & 0xff]);
 }
+
+/** Name suffixes for local networks: mDNS (.local, RFC 6762), home networks (.home.arpa, RFC 8375), private use (.internal) and the common .lan. */
+const PRIVATE_NAME_SUFFIXES = [".local", ".lan", ".internal", ".home.arpa"];
+/** One DNS label: letters, digits and inner hyphens. */
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * Whether a cleartext Paperless URL's host is on this machine or, by its form,
+ * on a private network: whatever `isLocalOrPrivateHost` accepts, link-local
+ * literals (169.254/16, fe80::/10), single-label names such as a Kubernetes
+ * service `paperless`, and names ending in .local, .lan, .internal or
+ * .home.arpa. Everything else, odd forms included (a trailing dot, an empty
+ * label), may be public. `host` is a URL hostname: lowercase, IPv6 in brackets.
+ */
+export function isPrivateNetworkHost(host: string): boolean {
+  if (isLocalOrPrivateHost(host)) return true;
+  const name = host.toLowerCase();
+  const v4 = parseIPv4(name);
+  if (v4) return v4[0] === 169 && v4[1] === 254;
+  const v6 = parseIPv6(name.replace(/^\[(.*)\]$/, "$1"));
+  if (v6) return (v6[0] & 0xffc0) === 0xfe80;
+  const labels = name.split(".");
+  if (!labels.every((label) => LABEL.test(label))) return false;
+  // A lone all-digit label is a number, not a name (URLs read it as an IPv4 address).
+  if (labels.length === 1) return !/^\d+$/.test(name);
+  return PRIVATE_NAME_SUFFIXES.some((suffix) => name.endsWith(suffix) && name.length > suffix.length);
+}

@@ -71,7 +71,7 @@
     "allow_insecure_http": {
       "type": "boolean",
       "title": "Allow insecure HTTP",
-      "description": "Only for a trusted private link. Allows a Paperless URL that starts with http:// (other than localhost): your API token then travels unencrypted. Leave off when the URL starts with https://.",
+      "description": "Only for a network you trust. A Paperless URL that starts with http:// works without this for localhost, private IP addresses, single-label names and names ending in .local, .lan, .internal or .home.arpa (with a warning); this setting also allows any other host. Your API token then travels unencrypted. Leave off when the URL starts with https://.",
       "required": false,
       "default": false
     }

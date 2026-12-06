@@ -50,7 +50,7 @@
         },
         {
           "name": "PAPERLESS_ALLOW_INSECURE_HTTP",
-          "description": "Set to true to allow a PAPERLESS_URL that starts with http:// (other than localhost), e.g. a private in-cluster service. The API token then travels unencrypted.",
+          "description": "Set to true to allow a PAPERLESS_URL that starts with http:// to a host that may be public. Without it, http:// works only for localhost, private IP addresses, single-label names (e.g. an in-cluster service) and names ending in .local, .lan, .internal or .home.arpa, with a warning. The API token then travels unencrypted.",
           "default": "false"
         }
       ]
