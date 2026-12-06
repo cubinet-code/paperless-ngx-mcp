@@ -11,6 +11,7 @@ import {
   approvalConfirmField,
   describeDocument,
   describeDocumentIds,
+  describePrincipals,
   DOCUMENT_IDENTITY_FIELDS,
   describeOutboundAction,
   isOutboundAction,
@@ -109,6 +110,37 @@ function destructiveBulkEdit(args: {
 
 const documentCount = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
 const describeOwner = (owner: number | null) => (owner === null ? "no owner" : `user ${owner}`);
+
+type Grants = { users?: number[]; groups?: number[] } | undefined;
+
+/**
+ * What a bulk edit changes besides which documents, where the method header
+ * alone would hide it: set_permissions' owner and grants (Paperless sets the
+ * owner, even to none, unless merging, and then only on documents without
+ * one), and delete_pages' pages.
+ */
+function bulkEditDetails(args: {
+  method: string;
+  owner?: number | null;
+  merge?: boolean;
+  set_permissions?: { view: NonNullable<Grants>; change: NonNullable<Grants> };
+  pages?: string;
+}): string[] {
+  if (args.method === "delete_pages") return [`Pages: ${quoteUntrusted(args.pages ?? "")}`];
+  if (args.method !== "set_permissions") return [];
+  const who = (grants: Grants) => describePrincipals(grants?.users, grants?.groups) || "nobody";
+  const grants = `view ${who(args.set_permissions?.view)}; change ${who(args.set_permissions?.change)}`;
+  const owner = args.owner ?? null;
+  return args.merge
+    ? [
+        owner === null ? "Owner: unchanged" : `Owner: user ${owner}, only where a document has no owner`,
+        `Adds view and change permissions: ${grants}`,
+      ]
+    : [
+        owner === null ? "Owner: none (the current owner is removed)" : `Owner: user ${owner}`,
+        `Replaces all view and change permissions: ${grants}`,
+      ];
+}
 
 export function registerDocumentTools(
   server: McpServer,
@@ -351,7 +383,7 @@ export function registerDocumentTools(
 
       const summaryFor = (count: number, documentLines: string[]) => [
         ...(destructive
-          ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
+          ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`, ...bulkEditDetails(args)]
           : [
               `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. Its actions:`,
               ...outbound.map((action) => describeOutboundAction(action)),

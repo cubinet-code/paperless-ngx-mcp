@@ -9,6 +9,10 @@ import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
 import { paginationFields } from "./utils/schemas";
 
+/** Which file a share link hands out: the archived PDF/A by default, or the file as uploaded. */
+const describeFileVersion = (version: "archive" | "original" | undefined) =>
+  version === "original" ? "File: original (as uploaded)" : "File: archive version (default)";
+
 export function registerShareLinkTools(
   server: McpServer,
   api: PaperlessAPI,
@@ -79,6 +83,7 @@ export function registerShareLinkTools(
           "Create a public share link (anyone with the link can download the file) for:",
           describeDocument(doc),
           `Expires: ${link.expiration ? quoteUntrusted(link.expiration) : "never"}`,
+          describeFileVersion(link.file_version),
         ],
       });
       if (verdict !== "approved") return verdict;
@@ -188,6 +193,7 @@ export function registerShareLinkTools(
           `Create one public share link (anyone with the link can download a ZIP) for ${bundle.document_ids.length} document(s):`,
           ...(await describeDocumentIds(api, bundle.document_ids, bundle.document_ids.length)),
           `Expires: ${bundle.expiration_days ? `in ${bundle.expiration_days} days` : "never"}`,
+          describeFileVersion(bundle.file_version),
         ],
       });
       if (verdict !== "approved") return verdict;
