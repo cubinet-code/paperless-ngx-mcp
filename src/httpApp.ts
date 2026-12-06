@@ -14,6 +14,13 @@ import { createServer } from "./server";
  */
 export const DEFAULT_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
+/** Whether a `writeHead` argument is a headers object naming an event stream. */
+const isEventStreamHeaders = (arg: unknown) =>
+  typeof arg === "object" &&
+  arg !== null &&
+  !Array.isArray(arg) &&
+  Object.entries(arg).some(([name, value]) => name.toLowerCase() === "content-type" && String(value).startsWith("text/event-stream"));
+
 /** `subscriptions/listen` streams allowed open at once (none are needed). */
 const MAX_SUBSCRIPTIONS = 8;
 
@@ -108,13 +115,14 @@ export function createHttpApp({
     "verify" in auth ? [createTokenAuth({ verify: auth.verify })] : [];
   // No body parser: toNodeHandler reads the body itself, after the guards.
   app.all("/mcp", ...guards, (req, res) => {
-    // Send headers as soon as they are set: a session's GET stream writes
-    // nothing until its first keep-alive (15 s), and clients wait for them.
-    const writeHead = res.writeHead.bind(res) as (status: number, headers?: Record<string, string>) => express.Response;
-    res.writeHead = ((status: number, headers?: Record<string, string>) => {
-      writeHead(status, headers);
-      res.flushHeaders();
-      return res;
+    // Send an event stream's headers as soon as they are set: a session's GET
+    // stream writes nothing until its first keep-alive (15 s), and clients
+    // wait for the headers.
+    const writeHead = res.writeHead;
+    res.writeHead = ((...args: unknown[]) => {
+      const result = Reflect.apply(writeHead, res, args) as express.Response;
+      if (args.some(isEventStreamHeaders)) res.flushHeaders();
+      return result;
     }) as typeof res.writeHead;
     void node(req, res);
   });

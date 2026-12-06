@@ -7,6 +7,7 @@ import { PaperlessAPI } from "./api/PaperlessAPI";
 import { parseApprovalMode, type ApprovalMode } from "./approval";
 import { createHttpApp } from "./httpApp";
 import { paperlessTokenVerifier } from "./httpAuth";
+import { MAX_SESSIONS, MAX_SESSIONS_PER_TOKEN, SESSION_IDLE_MINUTES } from "./httpSessions";
 import { createServer } from "./server";
 
 const {
@@ -84,7 +85,7 @@ if (!resolvedBaseUrl) {
 
 if (maxSessions || sessionIdleMinutes || process.env.PAPERLESS_MAX_SESSIONS || process.env.PAPERLESS_SESSION_IDLE_MINUTES) {
   console.error(
-    "Note: --maxSessions / --sessionIdleMinutes (PAPERLESS_MAX_SESSIONS / PAPERLESS_SESSION_IDLE_MINUTES) are ignored: HTTP session limits are fixed (10 per token, 100 in all, ended after 30 idle minutes)."
+    `Note: --maxSessions / --sessionIdleMinutes (PAPERLESS_MAX_SESSIONS / PAPERLESS_SESSION_IDLE_MINUTES) are ignored: HTTP session limits are fixed (${MAX_SESSIONS_PER_TOKEN} per token, ${MAX_SESSIONS} in all, ended after ${SESSION_IDLE_MINUTES} idle minutes).`
   );
 }
 

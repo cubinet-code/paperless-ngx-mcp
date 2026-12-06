@@ -6,7 +6,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ### Changed
 
-- **HTTP mode keeps sessions for 2025-era clients, so approval prompts reach them.** A 2025-era `initialize` gets an `Mcp-Session-Id` bound to the token that opened it; the same id with another token gets 404, the same answer as an unknown id. `GET` (the server-to-client stream) and `DELETE` on `/mcp` now work within a session; without a valid one they answer 404 (was 405). Idle sessions end after 30 minutes, and each token keeps at most 10 sessions (100 in all), the oldest giving way. 2026-era clients, and 2025-era requests sent without a session id, are still served statelessly.
+- **HTTP mode keeps sessions for 2025-era clients, so approval prompts reach them.** A 2025-era `initialize` gets an `Mcp-Session-Id` bound to the token that opened it; the same id with another token gets 404, the same answer as an unknown id. `GET` (the server-to-client stream) and `DELETE` on `/mcp` now work within a session; without a valid one they answer 404 (was 405). Idle sessions end after 30 minutes, and each token keeps at most 10 sessions (100 in all), the oldest idle one giving way; a session with a request in flight (such as a call waiting on an approval prompt) is never ended for being idle or for the overall cap. 2026-era clients, and 2025-era requests sent without a session id, are still served statelessly.
 
 ### Fixed
 

@@ -381,6 +381,72 @@ describe("createLegacySessions", () => {
     await res.text();
     return res;
   };
+  /** A factory whose servers record their name in `closed` when closed. */
+  const spyFactory = (closed: string[]) => {
+    let n = 0;
+    return () => {
+      const name = `s${n++}`;
+      const server = new McpServer({ name, version: "0" });
+      const close = server.close.bind(server);
+      server.close = async () => {
+        closed.push(name);
+        await close();
+      };
+      return server;
+    };
+  };
+
+  test("concurrent initializes can't push a token past its cap", async () => {
+    const closed: string[] = [];
+    const sessions = createLegacySessions({ factory: spyFactory(closed), maxPerToken: 2 });
+    try {
+      const opened = await Promise.all(Array.from({ length: 12 }, () => send(sessions, INIT_BODY, auth("a"))));
+      const ids = opened.map((res) => res.headers.get("mcp-session-id")!);
+      const pings = await Promise.all(ids.map((id) => send(sessions, { jsonrpc: "2.0", id: 2, method: "ping" }, auth("a"), id)));
+      assert.equal(pings.filter((res) => res.status === 200).length, 2, "at most maxPerToken sessions stay live");
+      assert.equal(closed.length, 10, "every evicted session's server was closed");
+    } finally {
+      await sessions.close();
+    }
+  });
+
+  test("a session with a request in flight is neither swept nor evicted for the total cap", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+    const closed: string[] = [];
+    const sessions = createLegacySessions({ factory: spyFactory(closed), maxSessions: 1, idleMs: 5 * 60_000 });
+    const id = (await send(sessions, INIT_BODY, auth("a"))).headers.get("mcp-session-id")!;
+    // A held-open GET stream stands in for a tools/call waiting on an approval prompt.
+    const stream = await sessions.handle(
+      new Request("http://127.0.0.1/mcp", {
+        headers: { Accept: "text/event-stream", "MCP-Protocol-Version": "2025-06-18", "Mcp-Session-Id": id },
+      }),
+      auth("a")
+    );
+    assert.equal(stream.status, 200);
+
+    t.mock.timers.tick(10 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, [], "the sweep skips a busy session");
+    const full = await sessions.handle(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify(INIT_BODY),
+      }),
+      auth("b")
+    );
+    assert.equal(full.status, 503, "no idle session to make room");
+    assert.deepEqual(closed, ["s1"], "only the refused newcomer's server was closed");
+
+    await stream.body!.cancel();
+    t.mock.timers.tick(4 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, ["s1"], "idle time counts from the end of the last request");
+    t.mock.timers.tick(2 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, ["s1", "s0"]);
+    await sessions.close();
+  });
 
   test("evicted, swept and shut-down sessions close their servers", async (t) => {
     t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
