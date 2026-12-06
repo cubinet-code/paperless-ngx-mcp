@@ -71,7 +71,20 @@ export async function awaitBulkTask(
   timeoutMs: number = BULK_TASK_WAIT_MS
 ): Promise<BulkTaskOutcome> {
   if (!response.task_id) return { result: response.result };
-  const task = await pollConsumeTask(api, response.task_id, timeoutMs);
+  let task: ConsumeTask | null;
+  try {
+    task = await pollConsumeTask(api, response.task_id, timeoutMs);
+  } catch (err) {
+    // The operation is queued at this point; throwing would invite a retry
+    // that runs it twice. Users without the view-task permission get a 403.
+    const reason = err instanceof Error ? err.message : String(err);
+    return {
+      result: response.result,
+      task_id: response.task_id,
+      status: "unknown",
+      note: `The operation was queued, but its status could not be read (${reason}). Check the documents to confirm the change; do not repeat the call.`,
+    };
+  }
   if (task && (task.status === "failure" || task.status === "revoked")) {
     const detail = task.result_data == null ? "" : `: ${typeof task.result_data === "string" ? task.result_data : JSON.stringify(task.result_data)}`;
     throw new Error(`Paperless bulk task ${response.task_id} ended with ${task.status}${detail}`);

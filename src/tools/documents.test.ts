@@ -824,6 +824,33 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
     );
   });
 
+  test("a task the user may not read is reported as queued, not as an error", async () => {
+    // A user without the view-task permission gets 403 from /tasks/. The bulk
+    // operation is already queued then, so an error would invite a retry that
+    // runs it twice.
+    const api = createMockApi({
+      bulkEditDocuments: async () => ({ result: "OK", task_id: "task-1" }),
+      request: async () => {
+        throw new Error("You do not have permission to perform this action. (HTTP 403)");
+      },
+    });
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api);
+
+    const result = getTextContent(
+      await tools.get("edit_documents_bulk")!.callback({
+        documents: [1],
+        method: "set_correspondent",
+        correspondent: 3,
+      })
+    ) as { result: string; task_id: string; status: string; note: string };
+
+    assert.equal(result.task_id, "task-1");
+    assert.equal(result.status, "unknown");
+    assert.match(result.note, /queued/);
+    assert.match(result.note, /HTTP 403/);
+  });
+
   test("run_workflow forwards workflow and filter_documents", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
