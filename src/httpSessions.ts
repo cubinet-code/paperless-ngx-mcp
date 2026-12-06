@@ -38,7 +38,7 @@ interface Session {
   transport: WebStandardStreamableHTTPServerTransport;
   tokenHash: string;
   lastUsed: number;
-  /** Requests whose response hasn't finished (a call waiting on an approval prompt, a GET stream). */
+  /** POSTs whose response hasn't finished (e.g. a call waiting on an approval prompt). */
   inFlight: number;
 }
 
@@ -205,6 +205,9 @@ export function createLegacySessions({
         const session = sessions.get(id);
         if (!session || !sameHash(session.tokenHash, tokenHash)) return unknownSession();
         session.lastUsed = Date.now();
+        // The standalone GET stream stays open for the session's whole life,
+        // so it doesn't count; a call's prompt rides its own POST stream.
+        if (request.method !== "POST") return session.transport.handleRequest(request, { authInfo: auth });
         session.inFlight++;
         let response: Response;
         try {

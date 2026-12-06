@@ -382,11 +382,12 @@ describe("createLegacySessions", () => {
     return res;
   };
   /** A factory whose servers record their name in `closed` when closed. */
-  const spyFactory = (closed: string[]) => {
+  const spyFactory = (closed: string[], setup?: (server: McpServer) => void) => {
     let n = 0;
     return () => {
       const name = `s${n++}`;
       const server = new McpServer({ name, version: "0" });
+      setup?.(server);
       const close = server.close.bind(server);
       server.close = async () => {
         closed.push(name);
@@ -410,41 +411,91 @@ describe("createLegacySessions", () => {
     }
   });
 
-  test("a session with a request in flight is neither swept nor evicted for the total cap", async (t) => {
-    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
-    const closed: string[] = [];
-    const sessions = createLegacySessions({ factory: spyFactory(closed), maxSessions: 1, idleMs: 5 * 60_000 });
-    const id = (await send(sessions, INIT_BODY, auth("a"))).headers.get("mcp-session-id")!;
-    // A held-open GET stream stands in for a tools/call waiting on an approval prompt.
+  /** Opens a session's GET stream and leaves it open. */
+  const openGetStream = async (sessions: ReturnType<typeof createLegacySessions>, id: string, who: AuthInfo) => {
     const stream = await sessions.handle(
       new Request("http://127.0.0.1/mcp", {
         headers: { Accept: "text/event-stream", "MCP-Protocol-Version": "2025-06-18", "Mcp-Session-Id": id },
       }),
-      auth("a")
+      who
     );
     assert.equal(stream.status, 200);
-
-    t.mock.timers.tick(10 * 60_000);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(closed, [], "the sweep skips a busy session");
-    const full = await sessions.handle(
+    return stream;
+  };
+  const initFrom = (sessions: ReturnType<typeof createLegacySessions>, who: AuthInfo) =>
+    sessions.handle(
       new Request("http://127.0.0.1/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
         body: JSON.stringify(INIT_BODY),
       }),
-      auth("b")
+      who
     );
+
+  test("a session with a call in flight is neither swept nor evicted for the total cap", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+    const closed: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // `hold` stands in for a tools/call waiting on an approval prompt.
+    const factory = spyFactory(closed, (server) =>
+      server.registerTool("hold", { description: "waits" }, async () => {
+        await held;
+        return { content: [] };
+      })
+    );
+    const sessions = createLegacySessions({ factory, maxSessions: 1, idleMs: 5 * 60_000 });
+    const id = (await send(sessions, INIT_BODY, auth("a"))).headers.get("mcp-session-id")!;
+    const call = await sessions.handle(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2025-06-18",
+          "Mcp-Session-Id": id,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "hold", arguments: {} } }),
+      }),
+      auth("a")
+    );
+    assert.equal(call.status, 200);
+
+    t.mock.timers.tick(10 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, [], "the sweep skips a busy session");
+    const full = await initFrom(sessions, auth("b"));
     assert.equal(full.status, 503, "no idle session to make room");
     assert.deepEqual(closed, ["s1"], "only the refused newcomer's server was closed");
 
-    await stream.body!.cancel();
+    release();
+    assert.match(await call.text(), /"result"/);
     t.mock.timers.tick(4 * 60_000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(closed, ["s1"], "idle time counts from the end of the last request");
     t.mock.timers.tick(2 * 60_000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(closed, ["s1", "s0"]);
+    await sessions.close();
+  });
+
+  test("an open GET stream doesn't hold a session busy", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+    const closed: string[] = [];
+    const sessions = createLegacySessions({ factory: spyFactory(closed), maxSessions: 1, idleMs: 5 * 60_000 });
+    const s0 = (await send(sessions, INIT_BODY, auth("a"))).headers.get("mcp-session-id")!;
+    await openGetStream(sessions, s0, auth("a"));
+
+    const next = await initFrom(sessions, auth("b"));
+    assert.equal(next.status, 200, "the total cap evicts it instead of answering 503");
+    const s1 = next.headers.get("mcp-session-id")!;
+    await next.text();
+    assert.deepEqual(closed, ["s0"]);
+
+    await openGetStream(sessions, s1, auth("b"));
+    t.mock.timers.tick(6 * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(closed, ["s0", "s1"], "swept after the idle time despite its GET stream");
     await sessions.close();
   });
 
