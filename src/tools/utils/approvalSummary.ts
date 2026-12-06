@@ -19,17 +19,10 @@ export const approvalConfirmField = z
 export const quoteDestination = (text: string) => quoteUntrusted(text, Infinity);
 
 /** How many documents a prompt names before it summarises the rest. */
-export const LISTED_DOCUMENTS = 5;
+const LISTED_DOCUMENTS = 5;
 
 const documentLine = (id: number, title: string | undefined) =>
   `Document ${id}: ${title === undefined ? "(title unavailable)" : quoteUntrusted(title)}`;
-
-/** One line per document (id and quoted title), as Paperless returned them. */
-export function describeDocuments(docs: Array<{ id: number; title: string }>, total = docs.length): string[] {
-  const lines = docs.map((d) => documentLine(d.id, d.title));
-  if (total > docs.length) lines.push(`…and ${total - docs.length} more`);
-  return lines;
-}
 
 /**
  * Fetches the titles of `ids` (the first `limit` of them) and describes them.

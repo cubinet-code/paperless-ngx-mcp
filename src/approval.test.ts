@@ -14,6 +14,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import {
   approvalStateVerify,
+  approveSelection,
   createApprovalGate,
   parseApprovalMode,
   quoteUntrusted,
@@ -223,6 +224,85 @@ describe("approval state can't be replayed", () => {
 
     // The same state still approves the call it was minted for.
     assert.equal(await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
+  });
+
+  describe("selection-bound approvals (I2)", () => {
+    /** A selection that can grow between rounds; counts how often it was resolved. */
+    function selection(initial: number[]) {
+      const state = { ids: [...initial], resolved: 0 };
+      return {
+        state,
+        request: {
+          tool: "send_thing",
+          args: { all: true, filters: { tag: "1" } },
+          resolve: async () => {
+            state.resolved++;
+            return [...state.ids];
+          },
+          describe: async (ids: number[]) => [`${ids.length} documents: ${ids.join(", ")}`],
+        },
+      };
+    }
+
+    test("the approved round sends the ids the prompt showed, without resolving again, though the selection grew", async () => {
+      const gate = createApprovalGate("ask", "token-hash-a", noCapabilities);
+      const { state, request } = selection([3, 1, 2]);
+      const first = await approveSelection(gate, firstRound, request);
+      assert.ok(isInputRequiredResult(first), "asks first");
+      assert.match(JSON.stringify(first), /3 documents: 1, 2, 3/);
+      state.ids.push(4, 5, 6);
+      const approved = await approveSelection(gate, await retryWith(first), request);
+      assert.deepEqual(approved, { ids: [1, 2, 3] });
+      assert.equal(state.resolved, 1, "the approving round doesn't re-query");
+    });
+
+    test("the ids are bound into the approval: state minted for one selection doesn't approve another", async () => {
+      const gate = createApprovalGate("ask", undefined, noCapabilities);
+      const first = await gate(firstRound, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY], selection: [1, 2] });
+      assert.ok(isInputRequiredResult(first));
+      const retry = await retryWith(first);
+      const grown = await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY], selection: [1, 2, 3] });
+      assert.ok(isInputRequiredResult(grown), "another selection gets a fresh prompt");
+      assert.equal(await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY], selection: [1, 2] }), "approved");
+    });
+
+    test("declined on the second round: not approved, nothing resolved again", async () => {
+      const gate = createApprovalGate("ask", undefined, noCapabilities);
+      const { state, request } = selection([1]);
+      const first = await approveSelection(gate, firstRound, request);
+      assert.ok(isInputRequiredResult(first));
+      const decoded = await approvalStateVerify(first.requestState!, firstRound);
+      const declined = {
+        mcpReq: { envelope: capable, requestState: () => decoded, inputResponses: { approve: { action: "decline" } } },
+      } as unknown as ServerContext;
+      assert.deepEqual(await approveSelection(gate, declined, request), { content: [{ type: "text", text: NOT_APPROVED }] });
+      assert.equal(state.resolved, 1);
+    });
+
+    test("state carried from other arguments is discarded: the prompt is built from a fresh selection", async () => {
+      const gate = createApprovalGate("ask", undefined, noCapabilities);
+      const other = selection([1, 2]);
+      const first = await approveSelection(gate, firstRound, other.request);
+      assert.ok(isInputRequiredResult(first));
+      const mine = selection([7]);
+      const again = await approveSelection(gate, await retryWith(first), { ...mine.request, args: { all: true, filters: { tag: "2" } } });
+      assert.ok(isInputRequiredResult(again), "asks again");
+      assert.match(JSON.stringify(again), /1 documents: 7/);
+      assert.doesNotMatch(JSON.stringify(again), /1, 2/);
+    });
+
+    test("an empty selection needs no approval", async () => {
+      const gate = createApprovalGate("ask", undefined, noCapabilities);
+      assert.deepEqual(await approveSelection(gate, firstRound, selection([]).request), { ids: [] });
+    });
+
+    test("mode off resolves and returns the ids when confirm is true", async () => {
+      const { request } = selection([2, 1]);
+      const off = createApprovalGate("off");
+      assert.deepEqual(await approveSelection(off, firstRound, { ...request, args: { ...request.args, confirm: true } }), { ids: [1, 2] });
+      const refused = await approveSelection(off, firstRound, request);
+      assert.equal((refused as CallToolResult).isError, true);
+    });
   });
 
   test("another server instance with the same token accepts the approval (stateless HTTP)", async () => {

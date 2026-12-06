@@ -245,6 +245,43 @@ describe("approval of critical actions (e2e)", () => {
     });
   });
 
+  test("a filter selection is bound to the documents the prompt counted, though more match by the time it is approved", async () => {
+    const { token } = await seed();
+    const stamp = `${Date.now()}`;
+    const tag = (await harness.callTool<{ id: number }>("create_tag", { name: `approval-selection-${stamp}` })).id;
+    const [a, b, late] = await Promise.all([1, 2, 3].map((n) => seedDocument(token, `approval-selection-${n}`)));
+    await harness.callTool("edit_documents_bulk", { documents: [a.id, b.id], method: "add_tag", tag });
+    const owner = async (id: number) => (await harness.api.getDocument(id, ["id", "owner"])).owner;
+    const ownerBefore = await owner(late.id);
+    assert.notEqual(ownerBefore, null, "seeded documents have an owner");
+
+    const args = {
+      all: true,
+      filters: { tags__id__all: String(tag) },
+      method: "set_permissions",
+      owner: null,
+      set_permissions: { view: { users: [], groups: [] }, change: { users: [], groups: [] } },
+      merge: false,
+    };
+    const prompt: unknown = await harness.callToolRaw("edit_documents_bulk", args, firstRound);
+    assert.ok(isInputRequiredResult(prompt), "asks first");
+    const message = (prompt.inputRequests!.approve as { params: { message: string } }).params.message;
+    assert.ok(message.includes("2 documents"), message);
+
+    // A third document starts to match while the prompt is open.
+    await harness.callTool("edit_documents_bulk", { documents: [late.id], method: "add_tag", tag });
+    const state = await approvalStateVerify(prompt.requestState!, firstRound);
+    const approving = {
+      mcpReq: { requestState: () => state, inputResponses: { approve: { action: "accept", content: { approve: true } } } },
+    } as unknown as ServerContext;
+    const result = await harness.callToolRaw("edit_documents_bulk", args, approving);
+    assert.equal(result.isError, undefined, text(result));
+    assert.equal((JSON.parse(text(result)) as { matched_documents: number }).matched_documents, 2);
+
+    await eventually(async () => ((await owner(a.id)) === null && (await owner(b.id)) === null ? true : undefined));
+    assert.equal(await owner(late.id), ownerBefore, "the late match was left alone");
+  });
+
   describe("mail logins", () => {
     const stamp = `${Date.now()}`;
     const LOGIN = { imap_server: "imap.example.invalid", imap_port: 993, imap_security: 2, username: "e2e-user" };

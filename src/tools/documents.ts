@@ -3,17 +3,15 @@ import { z } from "zod";
 import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnhancer";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { BulkEditParameters, Document } from "../api/types";
-import { quoteUntrusted, type ApprovalGate } from "../approval";
+import { approveSelection, isApprovedSelection, MAX_SELECTED_IDS, quoteUntrusted, type ApprovalGate } from "../approval";
 import { BULK_SELECTION_FIELDS, ORGANIZE_BULK_FIELDS, ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import {
   accessEffects,
   approvalConfirmField,
   describeDocumentIds,
-  describeDocuments,
   describeOutboundAction,
   isOutboundAction,
-  LISTED_DOCUMENTS,
   quoteAddresses,
   type AccessActionShape,
   type OutboundActionShape,
@@ -120,7 +118,7 @@ export function registerDocumentTools(
   server.registerTool(
     "edit_documents_bulk",
     {
-      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password, run_workflow. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine. Method run_workflow runs a workflow that has a manual trigger (type 5) on the selected documents (needs `workflow`; `filter_documents` defaults to true); its actions can email or call webhooks, and they run in a further background task, so their effects can appear a few seconds after this call returns. Paperless runs every bulk operation as a background task: this tool waits for it (up to 60 s) and reports its status, and a failed task is returned as an error.",
+      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password, run_workflow. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. When the method asks for approval, exactly the documents the prompt counted are changed (by id, at most 10,000), even if more match by the time it is approved. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine. Method run_workflow runs a workflow that has a manual trigger (type 5) on the selected documents (needs `workflow`; `filter_documents` defaults to true); its actions can email or call webhooks, and they run in a further background task, so their effects can appear a few seconds after this call returns. Paperless runs every bulk operation as a background task: this tool waits for it (up to 60 s) and reports its status, and a failed task is returned as an error.",
       inputSchema: z.object({
         documents: z
           .array(z.number())
@@ -349,33 +347,32 @@ export function registerDocumentTools(
       const destructive = destructiveBulkEdit(args);
       const asks = destructive !== undefined || outbound.length > 0 || access.length > 0;
 
-      const ask = (count: number, documentLines: string[]) =>
-        approval(ctx, {
-          tool: "edit_documents_bulk",
-          args,
-          summary: [
-            ...(destructive
-              ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
-              : [
-                  `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. Its actions:`,
-                  ...outbound.map((action) => describeOutboundAction(action)),
-                  ...access,
-                ]),
-            ...(all
-              ? [
-                  `Selected by filters: ${Object.entries(filters!)
-                    .map(([key, value]) => `${key} = ${quoteUntrusted(String(value))}`)
-                    .join(", ")}`,
-                  ...(excluded_documents?.length ? [`Except documents: ${excluded_documents.join(", ")}`] : []),
-                ]
-              : []),
-            ...documentLines,
-          ],
-        });
+      const summaryFor = (count: number, documentLines: string[]) => [
+        ...(destructive
+          ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
+          : [
+              `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. Its actions:`,
+              ...outbound.map((action) => describeOutboundAction(action)),
+              ...access,
+            ]),
+        ...(all
+          ? [
+              `Selected by filters: ${Object.entries(filters!)
+                .map(([key, value]) => `${key} = ${quoteUntrusted(String(value))}`)
+                .join(", ")}`,
+              ...(excluded_documents?.length ? [`Except documents: ${excluded_documents.join(", ")}`] : []),
+            ]
+          : []),
+        ...documentLines,
+      ];
 
       if (!all) {
         if (asks) {
-          const verdict = await ask(documents!.length, await describeDocumentIds(api, documents!));
+          const verdict = await approval(ctx, {
+            tool: "edit_documents_bulk",
+            args,
+            summary: summaryFor(documents!.length, await describeDocumentIds(api, documents!)),
+          });
           if (verdict !== "approved") return verdict;
         }
         const outcome = await awaitBulkTask(
@@ -396,30 +393,49 @@ export function registerDocumentTools(
         };
       }
 
-      // Preview the selection through the list endpoint: it rejects values it
+      const noMatch = {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({ result: "No documents match these filters; nothing changed.", matched_documents: 0 }),
+          },
+        ],
+      };
+
+      // A change that asks first is bound to the documents the prompt counted:
+      // their ids are resolved when asking, and exactly those are changed (by
+      // id, not by filter), so documents that start to match while the prompt
+      // is open are left alone. The list endpoint rejects filter values it
       // can't parse with a 400, where bulk selection would silently drop them.
-      // When the change asks first, the preview also names the first documents.
-      const preview = await api.getDocuments(
-        `?${buildQueryString({
-          ...selectionFilters!,
-          page_size: asks ? LISTED_DOCUMENTS : 1,
-          fields: asks ? "id,title" : "id",
-        })}`
-      );
-      if (preview.count === 0) {
+      if (asks) {
+        const approved = await approveSelection(approval, ctx, {
+          tool: "edit_documents_bulk",
+          args,
+          resolve: async () => {
+            const page = await api.getDocuments(
+              `?${buildQueryString({ ...selectionFilters!, fields: "id", page_size: MAX_SELECTED_IDS + 1 })}`
+            );
+            if (page.count > MAX_SELECTED_IDS) {
+              throw new Error(
+                `These filters select ${page.count} documents; one approval covers at most ${MAX_SELECTED_IDS.toLocaleString("en-US")}. Narrow the filters (for example by date) and run it in parts. Nothing was changed.`
+              );
+            }
+            const excluded = new Set(excluded_documents ?? []);
+            return (page.results ?? []).map((d) => d.id).filter((id) => !excluded.has(id));
+          },
+          describe: async (ids) => summaryFor(ids.length, await describeDocumentIds(api, ids)),
+        });
+        if (!isApprovedSelection(approved)) return approved;
+        if (approved.ids.length === 0) return noMatch;
+        const outcome = await awaitBulkTask(api, await api.bulkEditDocuments(approved.ids, method, apiParameters));
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ result: "No documents match these filters; nothing changed.", matched_documents: 0 }),
-            },
-          ],
+          content: [{ type: "text", text: JSON.stringify({ ...outcome, matched_documents: approved.ids.length }) }],
         };
       }
-      if (asks) {
-        const verdict = await ask(preview.count, describeDocuments(preview.results ?? [], preview.count));
-        if (verdict !== "approved") return verdict;
-      }
+
+      // Preview the selection through the list endpoint (see above).
+      const preview = await api.getDocuments(`?${buildQueryString({ ...selectionFilters!, page_size: 1, fields: "id" })}`);
+      if (preview.count === 0) return noMatch;
       const outcome = await awaitBulkTask(
         api,
         await api.bulkEditDocuments([], method, apiParameters, {

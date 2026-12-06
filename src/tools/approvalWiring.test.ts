@@ -1,9 +1,17 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport, type CallToolResult, type ElicitResult } from "@modelcontextprotocol/server";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  InMemoryTransport,
+  isInputRequiredResult,
+  type CallToolResult,
+  type ElicitResult,
+  type InputRequiredResult,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { createApprovalGate, type ApprovalGate, type ApprovalRequest } from "../approval";
+import { approvalStateVerify, createApprovalGate, type ApprovalGate, type ApprovalRequest } from "../approval";
 import { createServer } from "../server";
 import { registerDocumentTools } from "./documents";
 import { registerMailTools } from "./mail";
@@ -331,7 +339,7 @@ const ASKS: Case[] = [
     name: "edit_documents_bulk delete with all + filters",
     tool: "edit_documents_bulk",
     args: { all: true, filters: { correspondent__id: 12 }, excluded_documents: [9], method: "delete", confirm: true },
-    shows: ["6 documents", 'correspondent__id = "12"', "Except documents: 9", 'Document 7: "Tax return 2025"'],
+    shows: ["5 documents", 'correspondent__id = "12"', "Except documents: 9", 'Document 7: "Tax return 2025"'],
   },
   {
     name: "edit_documents_bulk delete_pages",
@@ -527,6 +535,54 @@ describe("critical actions ask first", () => {
     const { call, writes } = setup(refusal);
     const { result } = await call("create_share_link", { document: 7 });
     assert.deepEqual(result, refusal);
+    assert.deepEqual(writes, []);
+  });
+});
+
+describe("a filter selection is bound to the ids the prompt showed (I2)", () => {
+  const capable = { [CLIENT_CAPABILITIES_META_KEY]: { elicitation: { form: {} } } };
+  const firstRound = { mcpReq: { envelope: capable, requestState: () => undefined } } as unknown as ServerContext;
+
+  test("the approved round deletes exactly the prompt-time ids, by id and without filters, though the selection grew", async () => {
+    // The real gate, driven round by round the way the SDK does it.
+    const gate = createApprovalGate("ask", undefined, () => undefined);
+    const args = { all: true, filters: { correspondent__id: 12 }, excluded_documents: [9], method: "delete", confirm: true };
+    const registered = createMockServer();
+    const paperless = fakePaperless();
+    registerDocumentTools(registered.server, paperless.api, undefined, gate);
+    const tool = registered.tools.get("edit_documents_bulk")!;
+    const parsed = z.object(tool.schema as z.ZodRawShape).parse(args);
+    const prompt = (await tool.callback(parsed, firstRound)) as unknown;
+    assert.ok(isInputRequiredResult(prompt), "asks first");
+    assert.match(JSON.stringify(prompt), /5 documents/);
+    DOCS[13] = { id: 13, title: "Arrived while the prompt was open", owner: 3 };
+    try {
+      const decoded = await approvalStateVerify((prompt as InputRequiredResult).requestState!, firstRound);
+      const approving = {
+        mcpReq: { envelope: capable, requestState: () => decoded, inputResponses: { approve: { action: "accept", content: { approve: true } } } },
+      } as unknown as ServerContext;
+      await tool.callback(parsed, approving);
+    } finally {
+      delete DOCS[13];
+    }
+    assert.deepEqual(paperless.writes, [
+      { key: "POST /documents/bulk_edit/", body: { documents: [7, 8, 10, 11, 12], method: "delete", parameters: {} } },
+    ]);
+  });
+
+  test("more matches than one approval covers is refused before the prompt", async () => {
+    const { call, asked, writes } = setup();
+    const many = Array.from({ length: 10_001 }, (_, i) => 1000 + i);
+    for (const id of many) DOCS[id] = { id, title: `Doc ${id}`, owner: 3 };
+    try {
+      await assert.rejects(
+        () => call("edit_documents_bulk", { all: true, filters: { correspondent__id: 12 }, method: "delete", confirm: true }),
+        /10,000/
+      );
+    } finally {
+      for (const id of many) delete DOCS[id];
+    }
+    assert.equal(asked.length, 0);
     assert.deepEqual(writes, []);
   });
 });

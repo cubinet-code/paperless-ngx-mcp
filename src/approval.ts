@@ -4,6 +4,7 @@ import {
   createRequestStateCodec,
   inputRequired,
   inputResponse,
+  isInputRequiredResult,
   type CallToolResult,
   type ClientCapabilities,
   type InputRequiredResult,
@@ -29,6 +30,12 @@ export interface ApprovalRequest {
   args: unknown;
   /** Plain-language lines built from server-fetched data, shown in the prompt. */
   summary: string[];
+  /**
+   * The document ids the action will touch, when they were resolved from a
+   * filter: the approval is bound to them and carries them, signed, to the
+   * approving round (see `approveSelection`).
+   */
+  selection?: number[];
 }
 
 /**
@@ -52,10 +59,12 @@ const CONFIRM_NEEDED =
   "Approval prompts are off (PAPERLESS_APPROVAL=off), so this action runs only with confirm: true. That guards against mistakes; it is not a human check. To be asked instead, set PAPERLESS_APPROVAL=ask (Claude Desktop: the extension's Approval setting). Nothing was changed.";
 
 interface ApprovalState {
-  /** Hash of tool, arguments and token. */
+  /** Hash of tool, arguments, selection and token. */
   h: string;
   /** Single-use nonce. */
   n: string;
+  /** The selected ids the prompt showed, sorted; only on selection-bound prompts. */
+  s?: number[];
 }
 
 // One key and one nonce store per process: over stateless HTTP the approving
@@ -159,13 +168,13 @@ export function createApprovalGate(
   tokenHash?: string,
   clientCapabilities?: () => ClientCapabilities | undefined
 ): ApprovalGate {
-  return async (ctx, { tool, args, summary }) => {
+  return async (ctx, { tool, args, summary, selection }) => {
     if (mode === "off") {
       const confirmed = (args as { confirm?: unknown } | undefined)?.confirm === true;
       return confirmed ? "approved" : textResult(CONFIRM_NEEDED, true);
     }
 
-    const hash = approvalHash(tool, args, tokenHash);
+    const hash = approvalHash(tool, selection ? { args, selection } : args, tokenHash);
     const state = ctx.mcpReq.requestState<Partial<ApprovalState>>();
     if (
       typeof state?.h === "string" &&
@@ -186,7 +195,7 @@ export function createApprovalGate(
 
     if (!canPrompt(ctx, clientCapabilities)) return textResult(NO_ELICITATION, true);
 
-    const requestState = await codec.mint({ h: hash, n: issueNonce() });
+    const requestState = await codec.mint({ h: hash, n: issueNonce(), ...(selection ? { s: selection } : {}) });
     return inputRequired({
       inputRequests: {
         [PROMPT_KEY]: inputRequired.elicit({
@@ -202,6 +211,52 @@ export function createApprovalGate(
     });
   };
 }
+
+/** Most ids one selection-bound approval carries: as many as one call's arguments may hold. */
+export const MAX_SELECTED_IDS = 10_000;
+
+/** A selection-bound request: the ids are resolved, and the summary built, only on a round that asks. */
+export interface SelectionRequest {
+  tool: string;
+  args: unknown;
+  /** Resolves the ids the action would touch now. */
+  resolve: () => Promise<number[]>;
+  /** The prompt's lines for these ids. */
+  describe: (ids: number[]) => Promise<string[]>;
+}
+
+/**
+ * Approval for an action on a selection that can change while the prompt is
+ * open (documents matching a filter). The ids are resolved when asking, shown,
+ * bound into the approval and carried in its signed state; the approving round
+ * gets back exactly those ids and doesn't resolve again, so documents that
+ * started to match in between are never touched. Resolves `{ ids }` (sorted)
+ * when the action may proceed on them; anything else is the tool's result.
+ * An empty selection needs no approval.
+ */
+export async function approveSelection(
+  gate: ApprovalGate,
+  ctx: ServerContext | undefined,
+  { tool, args, resolve, describe }: SelectionRequest
+): Promise<{ ids: number[] } | CallToolResult | InputRequiredResult> {
+  const carried = ctx?.mcpReq?.requestState?.<Partial<ApprovalState>>()?.s;
+  if (Array.isArray(carried) && carried.every(Number.isInteger)) {
+    // The gate checks that this state was minted for these arguments, these
+    // ids and this token; if it wasn't, the ids are dropped and resolved anew.
+    const verdict = await gate(ctx!, { tool, args, summary: [], selection: carried });
+    if (verdict === "approved") return { ids: carried };
+    if (!isInputRequiredResult(verdict)) return verdict;
+  }
+  const ids = [...new Set(await resolve())].sort((a, b) => a - b);
+  if (ids.length === 0) return { ids };
+  const verdict = await gate(ctx!, { tool, args, summary: await describe(ids), selection: ids });
+  return verdict === "approved" ? { ids } : verdict;
+}
+
+/** Whether `approveSelection` let the action proceed (on `ids`), rather than returning a result to pass on. */
+export const isApprovedSelection = (
+  outcome: { ids: number[] } | CallToolResult | InputRequiredResult
+): outcome is { ids: number[] } => Array.isArray((outcome as { ids?: unknown }).ids);
 
 /**
  * Quotes text from Paperless (titles, file names, addresses) for a prompt.
