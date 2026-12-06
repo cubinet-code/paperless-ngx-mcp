@@ -95,9 +95,11 @@ export function createHttpApp({
   const sessions = createLegacySessions({
     factory,
     stateless: legacyStatelessFallback((ctx) => factory(ctx.authInfo), onerror, { maxRequestBodySize: maxRequestBodyBytes }),
+    maxRequestBodySize: maxRequestBodyBytes,
   });
-  // One body read under one limit for both eras: the adapter answers 413
-  // before either leg sees the request.
+  // One limit everywhere: the adapter answers 413 before either leg sees the
+  // request, and every handler and session transport behind it is given the
+  // same number, so none falls back to a different SDK default.
   const node = toNodeHandler(
     {
       fetch: async (request, options) =>

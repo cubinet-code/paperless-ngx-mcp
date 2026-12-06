@@ -102,6 +102,9 @@ This server's access profile is "${profile}". ${PROFILE_NOTES[profile]}${
         tools: { listChanged: false },
         prompts: { listChanged: false },
       },
+      // Caps the work one call's arguments can cause before its schema is
+      // checked. Edits of more documents than this select them with filters.
+      maxToolInputElements: 10_000,
       ...APPROVAL_SERVER_OPTIONS,
     }
   );

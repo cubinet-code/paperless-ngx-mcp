@@ -102,6 +102,58 @@ describe("PaperlessAPI", () => {
     });
   });
 
+  describe("binary reads abort with the caller", () => {
+    // A server that accepts the connection and never answers: only the
+    // caller's signal (or a deadline) can end the call.
+    let hangServer: Server;
+    let port: number;
+    const sockets: Socket[] = [];
+
+    before(async () => {
+      hangServer = createServer((socket) => {
+        sockets.push(socket);
+      });
+      await new Promise<void>((resolve) => hangServer.listen(0, "127.0.0.1", resolve));
+      port = (hangServer.address() as { port: number }).port;
+    });
+
+    after(async () => {
+      sockets.forEach((s) => s.destroy());
+      await new Promise<void>((resolve) => hangServer.close(() => resolve()));
+    });
+
+    const abortsWithin1s = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+      const controller = new AbortController();
+      const pending = call(controller.signal);
+      setTimeout(() => controller.abort(), 100);
+      const aborted = Date.now() + 100;
+      await assert.rejects(pending, (err: Error) => {
+        assert.match(err.message, /cancel/i);
+        assert.doesNotMatch(err.message, /did not finish responding/);
+        return true;
+      });
+      assert.ok(Date.now() - aborted < 1000, "must reject within 1 s of the abort");
+    };
+
+    test("requestRaw rejects once the caller's signal aborts", { timeout: 5000 }, async () => {
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t");
+      await abortsWithin1s((signal) => api.requestRaw("/documents/1/preview/", { signal }));
+    });
+
+    test("downloadDocument rejects once the caller's signal aborts", { timeout: 5000 }, async () => {
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t");
+      await abortsWithin1s((signal) => api.downloadDocument(1, false, signal));
+    });
+
+    test("a requestRaw write is bound by the client's deadline", { timeout: 5000 }, async () => {
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t", 200);
+      await assert.rejects(
+        () => api.requestRaw("/documents/bulk_download/", { method: "POST", body: "{}" }),
+        /did not finish responding within 0\.2s \(POST \/documents\/bulk_download\/\)/
+      );
+    });
+  });
+
   describe("Accept header (regression for stale API version pin)", () => {
     let httpServer: HttpServer;
     let port: number;

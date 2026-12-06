@@ -25,6 +25,11 @@ export interface LegacySessionsOptions {
   maxPerToken?: number;
   /** Sessions unused for this long are closed by the sweep. */
   idleMs?: number;
+  /**
+   * Largest request body a session's transport reads (Content-Length and
+   * streamed size); pass the HTTP app's one limit. Defaults to the SDK's.
+   */
+  maxRequestBodySize?: number;
 }
 
 export interface LegacySessions {
@@ -111,6 +116,7 @@ export function createLegacySessions({
   maxSessions = MAX_SESSIONS,
   maxPerToken = MAX_SESSIONS_PER_TOKEN,
   idleMs = SESSION_IDLE_MINUTES * 60_000,
+  maxRequestBodySize,
 }: LegacySessionsOptions): LegacySessions {
   // Insertion order is creation order.
   const sessions = new Map<string, Session>();
@@ -159,6 +165,7 @@ export function createLegacySessions({
     let refused = false;
     const transport: WebStandardStreamableHTTPServerTransport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
+      maxRequestBodySize,
       onsessioninitialized: async (id) => {
         const victims = admit(id, session);
         if (!victims) {

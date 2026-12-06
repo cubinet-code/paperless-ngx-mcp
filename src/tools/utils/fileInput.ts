@@ -18,6 +18,10 @@ export type FileInputPolicy = { mode: "http" } | { mode: "local"; fileRoot?: str
 /** The safest policy, used when a caller doesn't say otherwise. */
 export const DEFAULT_FILE_INPUT_POLICY: FileInputPolicy = { mode: "local" };
 
+/** The folder paths may be read from under `policy`, if any. */
+export const fileRootOf = (policy: FileInputPolicy): string | undefined =>
+  policy.mode === "local" ? policy.fileRoot : undefined;
+
 const FILE_ROOT_SETTING =
   "PAPERLESS_FILE_ROOT (or --fileRoot; in Claude Desktop the extension's \"File folder\" setting)";
 
@@ -31,7 +35,7 @@ export const FILE_INPUT_DESCRIPTION =
   ": an absolute path to a file inside that folder, which the server reads from its own disk. Paths are refused over HTTP and when no folder is set.";
 
 /** true when `target` lies strictly inside `root` (compared by path segment). */
-function isInside(root: string, target: string): boolean {
+export function isInside(root: string, target: string): boolean {
   const rel = path.relative(root, target);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }

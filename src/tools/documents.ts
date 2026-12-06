@@ -23,6 +23,7 @@ import {
   DEFAULT_FILE_INPUT_POLICY,
   FILE_INPUT_DESCRIPTION,
   FileInputPolicy,
+  fileRootOf,
   readFileInput,
 } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
@@ -512,7 +513,7 @@ export function registerDocumentTools(
         status: task.status,
         result: task.result_data,
       });
-    })
+    }, { fileRoot: fileRootOf(fileInput) })
   );
 
   server.registerTool(
@@ -671,8 +672,9 @@ export function registerDocumentTools(
       }),
       annotations: Annotations.READ,
     },
-    withErrorHandling(async (args) => {
-      const response = await api.downloadDocument(args.id, args.original);
+    withErrorHandling(async (args, ctx) => {
+      // Reads stop when the client gives up; writes never do (see requestRaw).
+      const response = await api.downloadDocument(args.id, args.original, ctx?.mcpReq.signal);
       const filename = parseFilenameFromContentDisposition(
         getContentDispositionHeader(response.headers),
         `document-${args.id}`
@@ -701,8 +703,8 @@ export function registerDocumentTools(
       }),
       annotations: Annotations.READ,
     },
-    withErrorHandling(async (args) => {
-      const response = await api.getThumbnail(args.id);
+    withErrorHandling(async (args, ctx) => {
+      const response = await api.getThumbnail(args.id, ctx?.mcpReq.signal);
       return {
         content: [
           {
@@ -925,9 +927,10 @@ export function registerDocumentTools(
       }),
       annotations: Annotations.READ,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
       const response = await api.requestRaw(`/documents/${args.id}/preview/`, {
         responseType: "arraybuffer",
+        signal: ctx?.mcpReq.signal,
       });
       return {
         content: [

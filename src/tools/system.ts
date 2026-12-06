@@ -455,12 +455,14 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpSer
       }),
       annotations: Annotations.READ,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
       const { documents, ...options } = args;
+      // A POST, but it only reads: it stops when the client gives up.
       const response = await api.requestRaw("/documents/bulk_download/", {
         method: "POST",
         body: JSON.stringify({ documents, ...options }),
         responseType: "arraybuffer",
+        signal: ctx?.mcpReq.signal,
       });
       return {
         content: [

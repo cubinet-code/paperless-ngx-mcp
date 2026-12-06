@@ -6,6 +6,7 @@ import {
   DEFAULT_FILE_INPUT_POLICY,
   FILE_INPUT_DESCRIPTION,
   FileInputPolicy,
+  fileRootOf,
   readFileInput,
 } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
@@ -66,7 +67,7 @@ export function registerDocumentVersionTools(
         });
       }
       return json({ task_id: taskUuid, status: task.status, result: task.result_data });
-    })
+    }, { fileRoot: fileRootOf(fileInput) })
   );
 
   server.registerTool(

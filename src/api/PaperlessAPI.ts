@@ -40,13 +40,16 @@ export const client = axios.create({
 });
 
 /**
- * Hard ceiling on one JSON API call, connect to last byte. `client.timeout`
+ * Hard ceiling on one API call, connect to last byte. `client.timeout`
  * only fires after 60s of socket *inactivity*, so a response that keeps
  * trickling in can outlive it; this bounds the whole call so an agent gets an
- * error instead of silence. Binary downloads (`requestRaw`) are exempt — a
- * large ZIP can legitimately take longer.
+ * error instead of silence. Binary reads (`requestRaw` GETs) get
+ * `READ_DEADLINE_MS` instead, since a large file can legitimately take longer.
  */
 export const REQUEST_DEADLINE_MS = 90_000;
+
+/** Hard ceiling on one binary read (download, preview, thumbnail). */
+export const READ_DEADLINE_MS = 120_000;
 
 export interface PostDocumentMetadata {
   title?: string;
@@ -237,32 +240,15 @@ export class PaperlessAPI {
 
   async downloadDocument(
     id: number,
-    asOriginal = false
+    asOriginal = false,
+    signal?: AbortSignal
   ): Promise<AxiosResponse<ArrayBuffer>> {
     const query = asOriginal ? "?original=true" : "";
-    const response = await client.get<ArrayBuffer>(
-      `${this.baseUrl}/api/documents/${id}/download/${query}`,
-      {
-        headers: {
-          Authorization: `Token ${this.token}`,
-        },
-        responseType: "arraybuffer",
-      }
-    );
-    return response;
+    return this.requestRaw(`/documents/${id}/download/${query}`, { signal });
   }
 
-  async getThumbnail(id: number): Promise<AxiosResponse<ArrayBuffer>> {
-    const response = await client.get<ArrayBuffer>(
-      `${this.baseUrl}/api/documents/${id}/thumb/`,
-      {
-        headers: {
-          Authorization: `Token ${this.token}`,
-        },
-        responseType: "arraybuffer",
-      }
-    );
-    return response;
+  async getThumbnail(id: number, signal?: AbortSignal): Promise<AxiosResponse<ArrayBuffer>> {
+    return this.requestRaw(`/documents/${id}/thumb/`, { signal });
   }
 
   async getTags(queryString?: string): Promise<GetTagsResponse> {
@@ -466,15 +452,23 @@ export class PaperlessAPI {
     });
   }
 
+  /**
+   * A call whose answer is kept as bytes. GETs get `READ_DEADLINE_MS`, other
+   * methods the client's deadline. `options.signal` (the MCP request's, for
+   * reads) ends the call early when the client gives up.
+   */
   async requestRaw<T = ArrayBuffer>(
     path: string,
     options: RequestInit & { responseType?: ResponseType } = {}
   ): Promise<AxiosResponse<T>> {
     const url = `${this.baseUrl}/api${path}`;
+    const method = (options.method as string) || "GET";
+    const deadlineMs = method.toUpperCase() === "GET" ? READ_DEADLINE_MS : this.deadlineMs;
+    const deadline = AbortSignal.timeout(deadlineMs);
     try {
       const response = await client({
         url,
-        method: (options.method as string) || "GET",
+        method,
         headers: {
           Authorization: `Token ${this.token}`,
           "Content-Type": "application/json",
@@ -483,9 +477,17 @@ export class PaperlessAPI {
         },
         data: options.body,
         responseType: options.responseType ?? "arraybuffer",
+        signal: options.signal ? AbortSignal.any([deadline, options.signal]) : deadline,
       });
       return response as AxiosResponse<T>;
     } catch (error: unknown) {
+      if (axios.isCancel(error)) {
+        throw new Error(
+          options.signal?.aborted
+            ? `Cancelled: the client gave up on the request (${method} ${path}).`
+            : `Paperless did not finish responding within ${deadlineMs / 1000}s (${method} ${path}).`
+        );
+      }
       if (axios.isAxiosError(error)) {
         const status = error.response?.status;
         throw new Error(

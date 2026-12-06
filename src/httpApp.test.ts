@@ -411,6 +411,19 @@ describe("createLegacySessions", () => {
     }
   });
 
+  test("a session's body limit is the one it was given, not the SDK default", async () => {
+    const sessions = createLegacySessions({ factory: spyFactory([]), maxRequestBodySize: 1024 });
+    try {
+      const id = (await send(sessions, INIT_BODY, auth("a"))).headers.get("mcp-session-id")!;
+      const small = await send(sessions, { jsonrpc: "2.0", id: 2, method: "ping" }, auth("a"), id);
+      assert.equal(small.status, 200);
+      const big = await send(sessions, { jsonrpc: "2.0", id: 3, method: "ping", padding: "x".repeat(2048) }, auth("a"), id);
+      assert.equal(big.status, 413);
+    } finally {
+      await sessions.close();
+    }
+  });
+
   /** Opens a session's GET stream and leaves it open. */
   const openGetStream = async (sessions: ReturnType<typeof createLegacySessions>, id: string, who: AuthInfo) => {
     const stream = await sessions.handle(
