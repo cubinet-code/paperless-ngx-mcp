@@ -20,7 +20,7 @@ import {
   StoragePath,
   Tag,
 } from "./types";
-import { describeErrorBody, headersToObject } from "./utils";
+import { describeErrorBody, headersToObject, scrubCredentials } from "./utils";
 
 const httpAgent = new HttpAgent({
   keepAlive: true,
@@ -43,8 +43,8 @@ export const client = axios.create({
  * Hard ceiling on one API call, connect to last byte. `client.timeout`
  * only fires after 60s of socket *inactivity*, so a response that keeps
  * trickling in can outlive it; this bounds the whole call so an agent gets an
- * error instead of silence. Binary reads (`requestRaw` GETs) get
- * `READ_DEADLINE_MS` instead, since a large file can legitimately take longer.
+ * error instead of silence. Binary reads (`requestRaw` unless it's a write)
+ * get `READ_DEADLINE_MS` instead, since a large file can legitimately take longer.
  */
 export const REQUEST_DEADLINE_MS = 90_000;
 
@@ -96,6 +96,11 @@ export class PaperlessAPI {
     }
   }
 
+  /** An Error whose text can't carry this client's token, even if Paperless echoed it. */
+  private error(message: string, extra: Record<string, unknown> = {}): Error {
+    return Object.assign(new Error(scrubCredentials(message, this.token)), extra);
+  }
+
   private toError(error: unknown, method: string, path: string): Error {
     if (axios.isCancel(error)) {
       const advice =
@@ -110,8 +115,9 @@ export class PaperlessAPI {
       const status = error.response?.status;
       const parts = [describeErrorBody(error.response?.data) || error.message];
       if (status) parts.push(`(HTTP ${status})`);
-      // `status` lets callers tell a refusal (401/403) from an outage.
-      return Object.assign(new Error(parts.join(" ")), { status });
+      // `status` lets callers tell a refusal (401/403) from an outage;
+      // `code` (e.g. ECONNREFUSED) names the kind of outage.
+      return this.error(parts.join(" "), { status, code: error.code });
     }
     return error instanceof Error ? error : new Error(String(error));
   }
@@ -453,17 +459,21 @@ export class PaperlessAPI {
   }
 
   /**
-   * A call whose answer is kept as bytes. GETs get `READ_DEADLINE_MS`, other
-   * methods the client's deadline. `options.signal` (the MCP request's, for
-   * reads) ends the call early when the client gives up.
+   * A call whose answer is kept as bytes.
+   * - Reads (the default, whatever the method: a bulk download is a POST) get
+   *   `READ_DEADLINE_MS`; a call with `write: true` gets the client's deadline.
+   * - `signal` (the MCP request's, for reads) ends the call early when the
+   *   client gives up.
+   * - `maxBytes` refuses an answer larger than that while it streams in
+   *   (Content-Length may be absent); the error has `tooLarge: true`.
    */
   async requestRaw<T = ArrayBuffer>(
     path: string,
-    options: RequestInit & { responseType?: ResponseType } = {}
+    options: RequestInit & { responseType?: ResponseType; write?: boolean; maxBytes?: number } = {}
   ): Promise<AxiosResponse<T>> {
     const url = `${this.baseUrl}/api${path}`;
     const method = (options.method as string) || "GET";
-    const deadlineMs = method.toUpperCase() === "GET" ? READ_DEADLINE_MS : this.deadlineMs;
+    const deadlineMs = options.write ? this.deadlineMs : READ_DEADLINE_MS;
     const deadline = AbortSignal.timeout(deadlineMs);
     try {
       const response = await client({
@@ -478,21 +488,24 @@ export class PaperlessAPI {
         data: options.body,
         responseType: options.responseType ?? "arraybuffer",
         signal: options.signal ? AbortSignal.any([deadline, options.signal]) : deadline,
+        ...(options.maxBytes !== undefined && { maxContentLength: options.maxBytes }),
       });
       return response as AxiosResponse<T>;
     } catch (error: unknown) {
       if (axios.isCancel(error)) {
-        throw new Error(
+        throw this.error(
           options.signal?.aborted
             ? `Cancelled: the client gave up on the request (${method} ${path}).`
             : `Paperless did not finish responding within ${deadlineMs / 1000}s (${method} ${path}).`
         );
       }
       if (axios.isAxiosError(error)) {
+        // axios cuts the stream off as soon as it passes maxContentLength.
+        if (options.maxBytes !== undefined && error.message.includes("maxContentLength")) {
+          throw this.error(`The answer is larger than ${options.maxBytes} bytes (${method} ${path}).`, { tooLarge: true });
+        }
         const status = error.response?.status;
-        throw new Error(
-          `${error.message}${status ? ` (HTTP ${status})` : ""}`
-        );
+        throw this.error(`${error.message}${status ? ` (HTTP ${status})` : ""}`, { status, code: error.code });
       }
       throw error;
     }

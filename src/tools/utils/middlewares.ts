@@ -1,7 +1,8 @@
 import { CallToolResult, InputRequiredResult, ServerContext } from "@modelcontextprotocol/server";
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { isInside } from "./fileInput";
+import { scrubCredentials } from "../../api/utils";
+import { FileInputError, isInside } from "./fileInput";
 
 /** A tool's result: the answer, or (for tools behind the approval gate) a prompt. */
 export type ToolResult = CallToolResult | InputRequiredResult;
@@ -11,7 +12,6 @@ export interface ErrorHandlingOptions {
   fileRoot?: string;
 }
 
-const CREDENTIAL = /\b(?:Token|Bearer)\s+[^\s'"`,;)]+/g;
 /**
  * An absolute path: quoted (may hold spaces), or standing on its own after
  * the start, a space, "(", "=" or ",". A path right after an HTTP method is
@@ -21,8 +21,8 @@ const CREDENTIAL = /\b(?:Token|Bearer)\s+[^\s'"`,;)]+/g;
 const ABSOLUTE_PATH =
   /(['"`])((?:\/|[A-Za-z]:[\\/])[^'"`]*)\1|(?<=^|[\s(=,])(?<!\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )((?:\/|[A-Za-z]:[\\/])[^\s'"`,;)]+)/g;
 
-/** Hides credentials, and local paths outside `fileRoot`, in text shown to the client. */
-export function scrubErrorText(text: string, fileRoot?: string): string {
+/** Hides local paths outside `fileRoot` in text shown to the client. */
+export function scrubPaths(text: string, fileRoot?: string): string {
   const roots: string[] = [];
   if (fileRoot) {
     roots.push(path.resolve(fileRoot));
@@ -33,9 +33,7 @@ export function scrubErrorText(text: string, fileRoot?: string): string {
     }
   }
   const keep = (p: string) => roots.some((root) => p === root || isInside(root, p));
-  return text
-    .replace(CREDENTIAL, "Token ***")
-    .replace(ABSOLUTE_PATH, (match, quote: string | undefined, quoted: string | undefined, bare: string | undefined) => {
+  return text.replace(ABSOLUTE_PATH, (match, quote: string | undefined, quoted: string | undefined, bare: string | undefined) => {
       const p = quoted ?? bare ?? "";
       if (keep(p)) return match;
       return quote ? `${quote}<path>${quote}` : "<path>";
@@ -43,8 +41,18 @@ export function scrubErrorText(text: string, fileRoot?: string): string {
 }
 
 /**
+ * Errors our own code raised about local files: file input refusals and
+ * Node's file-system errors. Only these have local paths worth hiding;
+ * Paperless's answers keep theirs (e.g. "/{created_year}/{title}").
+ */
+const isLocalError = (error: Error) =>
+  error instanceof FileInputError || typeof (error as { syscall?: unknown }).syscall === "string";
+
+/**
  * Wraps every tool callback. A thrown error becomes the tool's error result
- * (the SDK does that); here its text loses tokens and local paths first.
+ * (the SDK does that); here its text loses credentials, and local paths
+ * outside `fileRoot`, first. (PaperlessAPI already replaced the client's own
+ * token in the errors it raises.)
  */
 export const withErrorHandling = <Args>(
   cb: (args: Args, ctx: ServerContext) => Promise<ToolResult>,
@@ -55,8 +63,15 @@ export const withErrorHandling = <Args>(
       return await cb(args, ctx);
     } catch (err: unknown) {
       const error = err instanceof Error ? err : new Error(String(err));
-      error.message = scrubErrorText(error.message, fileRoot);
-      throw error;
+      let message = scrubCredentials(error.message);
+      if (isLocalError(error)) message = scrubPaths(message, fileRoot);
+      if (message === error.message) throw error;
+      try {
+        error.message = message;
+      } catch {
+        // a getter-only or frozen message; replaced below
+      }
+      throw error.message === message ? error : new Error(message);
     }
   };
 };

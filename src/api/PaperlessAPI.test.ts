@@ -22,6 +22,18 @@ describe("PaperlessAPI", () => {
       );
     });
 
+    test("the kind of connection failure travels with the error", async () => {
+      // A port that was just free: nothing listens there.
+      const probe = createServer();
+      await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+      const { port } = probe.address() as { port: number };
+      await new Promise<void>((resolve) => probe.close(() => resolve()));
+      await assert.rejects(
+        () => new PaperlessAPI(`http://127.0.0.1:${port}`, "t").request("/test/"),
+        (err: Error & { code?: string }) => err.code === "ECONNREFUSED"
+      );
+    });
+
     test("requestRaw surfaces connection errors without 'HTTP undefined'", async () => {
       await assert.rejects(
         () => api.requestRaw("/test/"),
@@ -122,11 +134,11 @@ describe("PaperlessAPI", () => {
       await new Promise<void>((resolve) => hangServer.close(() => resolve()));
     });
 
-    const abortsWithin1s = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+    const abortsWithin1s = async (call: (signal: AbortSignal) => Promise<unknown>, afterMs = 100) => {
       const controller = new AbortController();
       const pending = call(controller.signal);
-      setTimeout(() => controller.abort(), 100);
-      const aborted = Date.now() + 100;
+      setTimeout(() => controller.abort(), afterMs);
+      const aborted = Date.now() + afterMs;
       await assert.rejects(pending, (err: Error) => {
         assert.match(err.message, /cancel/i);
         assert.doesNotMatch(err.message, /did not finish responding/);
@@ -148,8 +160,48 @@ describe("PaperlessAPI", () => {
     test("a requestRaw write is bound by the client's deadline", { timeout: 5000 }, async () => {
       const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t", 200);
       await assert.rejects(
-        () => api.requestRaw("/documents/bulk_download/", { method: "POST", body: "{}" }),
-        /did not finish responding within 0\.2s \(POST \/documents\/bulk_download\/\)/
+        () => api.requestRaw("/documents/x/", { method: "POST", body: "{}", write: true }),
+        /did not finish responding within 0\.2s \(POST \/documents\/x\/\)/
+      );
+    });
+
+    test("a read sent as POST (bulk download) gets the read deadline, not the client's", { timeout: 5000 }, async () => {
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t", 200);
+      // Past the client's 0.2 s, the call is still waiting: only the abort ends it.
+      await abortsWithin1s(
+        (signal) => api.requestRaw("/documents/bulk_download/", { method: "POST", body: "{}", signal }),
+        500
+      );
+    });
+  });
+
+  describe("a size ceiling on binary reads", () => {
+    // Streams 1 KiB chunks without a Content-Length, forever.
+    let server: HttpServer;
+    let port: number;
+    before(async () => {
+      server = createHttpServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/zip" });
+        const timer = setInterval(() => res.write(Buffer.alloc(1024)), 1);
+        res.on("close", () => clearInterval(timer));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      port = (server.address() as { port: number }).port;
+    });
+    after(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+
+    test("a streamed answer past maxBytes is cut off and refused", { timeout: 5000 }, async () => {
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, "t");
+      await assert.rejects(
+        () => api.requestRaw("/documents/bulk_download/", { method: "POST", body: "{}", maxBytes: 8 * 1024 }),
+        (err: Error & { tooLarge?: boolean }) => {
+          assert.equal(err.tooLarge, true);
+          assert.match(err.message, /larger than 8192 bytes/);
+          return true;
+        }
       );
     });
   });
@@ -269,6 +321,8 @@ describe("PaperlessAPI", () => {
           send(400, "application/json", '{"non_field_errors":["password not specified"]}');
         } else if (req.url === "/api/plain/") {
           send(400, "text/plain", "AI is required for this feature");
+        } else if (req.url === "/api/echo/") {
+          send(400, "application/json", JSON.stringify({ detail: `rejected ${String(req.headers.authorization).slice(6)}` }));
         } else if (req.url === "/api/html/") {
           send(500, "text/html", "<!doctype html><title>Server Error (500)</title>");
         } else {
@@ -292,6 +346,19 @@ describe("PaperlessAPI", () => {
       }
       throw new Error("expected a rejection");
     };
+
+    test("the client's own token never appears in an error, even if Paperless echoes it", async () => {
+      const token = "0123456789abcdef0123456789abcdef01234567";
+      const api = new PaperlessAPI(`http://127.0.0.1:${port}`, token);
+      await assert.rejects(
+        () => api.request("/echo/"),
+        (err: Error) => {
+          assert.ok(!err.message.includes(token), err.message);
+          assert.match(err.message, /rejected \*\*\*/);
+          return true;
+        }
+      );
+    });
 
     test("DRF validation errors are included", async () => {
       assert.equal(

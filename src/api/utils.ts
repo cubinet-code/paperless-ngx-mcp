@@ -68,3 +68,21 @@ export function describeErrorBody(data: unknown): string | undefined {
   const json = JSON.stringify(record);
   return json === "{}" ? undefined : json.slice(0, 500);
 }
+
+/**
+ * A credential after "token" or "bearer" (any case): `Token x`,
+ * `authorization: bearer x`, `?token=x`, `"token": "x"`. The value only
+ * counts if it looks like a secret (16+ characters, or any digit), so prose
+ * like "Token check failed" is left alone.
+ */
+const CREDENTIAL = /(\b(?:token|bearer)\b(?:["']?\s*[:=]\s*["']?|\s+))([A-Za-z0-9._~+/=-]+)/gi;
+const looksLikeSecret = (value: string) => value.length >= 16 || /\d/.test(value);
+
+/** Hides credentials in text shown to a client, including `token` itself wherever it appears. */
+export function scrubCredentials(text: string, token?: string): string {
+  // Shorter strings would match ordinary words; Paperless tokens are 40 characters.
+  const literal = token && token.length >= 8 ? text.split(token).join("***") : text;
+  return literal.replace(CREDENTIAL, (match, prefix: string, value: string) =>
+    looksLikeSecret(value) ? `${prefix}***` : match
+  );
+}

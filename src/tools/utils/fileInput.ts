@@ -16,6 +16,9 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024;
  */
 export type FileInputPolicy = { mode: "http" } | { mode: "local"; fileRoot?: string };
 
+/** A refusal or read failure of a tool's file argument; its text may name local paths. */
+export class FileInputError extends Error {}
+
 /** The safest policy, used when a caller doesn't say otherwise. */
 export const DEFAULT_FILE_INPUT_POLICY: FileInputPolicy = { mode: "local" };
 
@@ -57,15 +60,15 @@ export async function readFileInput(
 ): Promise<Buffer> {
   if (!looksLikePath(file) && isLikelyBase64(file)) return Buffer.from(file, "base64");
   if (!looksLikePath(file) && !path.isAbsolute(file)) {
-    throw new Error("Invalid input: provide the file as base64-encoded content.");
+    throw new FileInputError("Invalid input: provide the file as base64-encoded content.");
   }
   if (policy.mode === "http") {
-    throw new Error(
+    throw new FileInputError(
       "File paths are not accepted over HTTP: a remote client can't name files on the server. Send the file as base64-encoded content."
     );
   }
   if (!policy.fileRoot) {
-    throw new Error(
+    throw new FileInputError(
       `Reading files from disk is turned off. Send the file as base64-encoded content, or have the operator set ${FILE_ROOT_SETTING} to a folder the server may read from.`
     );
   }
@@ -74,7 +77,7 @@ export async function readFileInput(
 
 async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer> {
   const outside = () =>
-    new Error(
+    new FileInputError(
       `'${file}' is outside the allowed folder set by ${FILE_ROOT_SETTING}. Move the file there or send it as base64-encoded content.`
     );
   // Lexical check first, so a path outside the folder is refused without
@@ -88,7 +91,7 @@ async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer>
     realFile = await fs.realpath(file);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`Could not read '${file}' (${reason}).`);
+    throw new FileInputError(`Could not read '${file}' (${reason}).`);
   }
   // Symlinks are resolved, so a link inside the folder can't point out of it.
   if (!isInside(realRoot, realFile)) throw outside();
@@ -96,10 +99,10 @@ async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer>
   // Open once with O_NOFOLLOW (the final component can't be swapped for a
   // link after the check) and O_NONBLOCK (a FIFO can't hang the open), then
   // check and read through the same handle. Both flags are undefined (0) on
-  // Windows; the re-check below covers it there too.
+  // Windows; the re-check below narrows the race there too.
   const couldNotRead = (err: unknown) => {
     const reason = err instanceof Error ? err.message : String(err);
-    return new Error(`Could not read '${file}' (${reason}).`);
+    return new FileInputError(`Could not read '${file}' (${reason}).`);
   };
   const handle = await fs
     .open(realFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
@@ -108,12 +111,13 @@ async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer>
     });
   try {
     const stat = await handle.stat({ bigint: true });
-    if (!stat.isFile()) throw new Error(`'${file}' is not a regular file.`);
+    if (!stat.isFile()) throw new FileInputError(`'${file}' is not a regular file.`);
     // A hard link in the folder can name a file that lives anywhere.
-    if (stat.nlink > 1n) throw new Error(`'${file}' has other hard links; copy it into the folder instead.`);
+    if (stat.nlink > 1n) throw new FileInputError(`'${file}' has other hard links; copy it into the folder instead.`);
     // A directory on the way could have been swapped for a link between the
     // check and the open. Resolve again: the path must still lead inside the
-    // folder, to the very file that was opened.
+    // folder, to the very file that was opened. This narrows the race rather
+    // than closing it (Node has no openat to open relative to a checked folder).
     let again: string;
     let current: BigIntStats;
     try {
@@ -124,10 +128,10 @@ async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer>
     }
     if (!isInside(realRoot, again)) throw outside();
     if (current.dev !== stat.dev || current.ino !== stat.ino) {
-      throw new Error(`'${file}' changed while it was being opened. Try again.`);
+      throw new FileInputError(`'${file}' changed while it was being opened. Try again.`);
     }
     if (stat.size > BigInt(MAX_FILE_BYTES)) {
-      throw new Error(
+      throw new FileInputError(
         `'${file}' is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MiB, the most this server reads from disk.`
       );
     }

@@ -26,6 +26,9 @@ export interface McpServerStatus {
   approval: ApprovalMode;
 }
 
+/** Largest ZIP download_documents_bulk takes in; past it the download is cut off and refused. */
+export const MAX_BULK_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+
 export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpServer?: McpServerStatus) {
   server.registerTool(
     "get_statistics",
@@ -457,13 +460,23 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpSer
     },
     withErrorHandling(async (args, ctx) => {
       const { documents, ...options } = args;
-      // A POST, but it only reads: it stops when the client gives up.
-      const response = await api.requestRaw("/documents/bulk_download/", {
-        method: "POST",
-        body: JSON.stringify({ documents, ...options }),
-        responseType: "arraybuffer",
-        signal: ctx?.mcpReq.signal,
-      });
+      // A POST, but it only reads: read deadline, and it stops when the client gives up.
+      const response = await api
+        .requestRaw("/documents/bulk_download/", {
+          method: "POST",
+          body: JSON.stringify({ documents, ...options }),
+          responseType: "arraybuffer",
+          signal: ctx?.mcpReq.signal,
+          maxBytes: MAX_BULK_DOWNLOAD_BYTES,
+        })
+        .catch((err: unknown) => {
+          if ((err as { tooLarge?: boolean }).tooLarge) {
+            throw new Error(
+              `The ZIP is larger than ${MAX_BULK_DOWNLOAD_BYTES / (1024 * 1024)} MiB, the most download_documents_bulk returns. Download fewer documents at a time, or set content to "archive" or "originals" instead of "both".`
+            );
+          }
+          throw err;
+        });
       return {
         content: [
           {
