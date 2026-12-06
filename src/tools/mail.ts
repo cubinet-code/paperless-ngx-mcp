@@ -90,6 +90,36 @@ const redirectsLogin = (data: MailAccountTarget, stored: MailAccountTarget) =>
   (data.imap_security !== undefined && data.imap_security !== stored.imap_security) ||
   (data.username !== undefined && data.username !== stored.username);
 
+/** Mail rule actions that change the mailbox for good: 1 deletes processed mail, 2 moves it to `action_parameter`. */
+const DELETE_MAIL = 1;
+const MOVE_MAIL = 2;
+const changesMailbox = (action: number | undefined) => action === DELETE_MAIL || action === MOVE_MAIL;
+
+interface MailRuleTarget {
+  name?: string;
+  account?: number;
+  folder?: string;
+  action?: number;
+  action_parameter?: string | null;
+}
+
+/**
+ * What a prompt about a delete or move rule shows: what happens to processed mail, in which
+ * folder, on which account (name, server, username). The account is read from Paperless.
+ */
+async function describeMailboxRule(api: PaperlessAPI, rule: MailRuleTarget): Promise<string[]> {
+  const account = await api.request<MailAccountTarget>(`/mail_accounts/${rule.account}/`);
+  const what =
+    rule.action === DELETE_MAIL
+      ? "deletes processed mail from the mailbox"
+      : `moves processed mail to the folder ${quoteUntrusted(rule.action_parameter ?? "")}`;
+  return [
+    `Rule ${quoteUntrusted(rule.name ?? "")} ${what}.`,
+    `Folder ${quoteUntrusted(rule.folder ?? "INBOX")} of mail account ${quoteUntrusted(account.name ?? String(rule.account))}:`,
+    ...describeMailAccount(account),
+  ];
+}
+
 /** imap_security 1 sends the password unencrypted, which is only acceptable on a local or private network. */
 function refuseUnencryptedPublicHost(security: number | undefined, host: string | undefined) {
   if (security === 1 && !isLocalOrPrivateHost(host ?? "")) throw new Error(UNENCRYPTED_REFUSED);
@@ -319,14 +349,24 @@ export function registerMailTools(
   server.registerTool(
     "create_mail_rule",
     {
-      description: "Create a mail rule on a mail account: which folder and mails to consider, which attachments to import, and what to assign to the resulting documents.",
-      inputSchema: z.object(mailRuleFields),
+      description: "Create a mail rule on a mail account: which folder and mails to consider, which attachments to import, and what to assign to the resulting documents. A rule whose action deletes (1) or moves (2) processed mail asks for approval first.",
+      inputSchema: z.object({ ...mailRuleFields, confirm: approvalConfirmField }),
       annotations: Annotations.OUTBOUND_DESTRUCTIVE,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...rule } = args;
+      // Deleting or moving mail empties the mailbox the next time mail is fetched: a person decides.
+      if (changesMailbox(rule.action)) {
+        const verdict = await approval(ctx, {
+          tool: "create_mail_rule",
+          args,
+          summary: ["Create a mail rule that changes the mailbox:", ...(await describeMailboxRule(api, rule))],
+        });
+        if (verdict !== "approved") return verdict;
+      }
       const response = await api.request("/mail_rules/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(rule),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],
@@ -337,12 +377,29 @@ export function registerMailTools(
   server.registerTool(
     "update_mail_rule",
     {
-      description: "Update fields on ONE mail rule (PATCH — only fields you supply are changed). E.g. switch assign_correspondent_from to 4 to stop creating a correspondent per sender.",
-      inputSchema: z.object({ id: z.number(), ...z.object(mailRuleFields).partial().shape }),
+      description: "Update fields on ONE mail rule (PATCH — only fields you supply are changed). E.g. switch assign_correspondent_from to 4 to stop creating a correspondent per sender. Changing the action to delete (1) or move (2), or changing the account, folder or target folder of such a rule, asks for approval first.",
+      inputSchema: z.object({ id: z.number(), ...z.object(mailRuleFields).partial().shape, confirm: approvalConfirmField }),
       annotations: Annotations.OUTBOUND_DESTRUCTIVE,
     },
-    withErrorHandling(async (args) => {
-      const { id, ...data } = args;
+    withErrorHandling(async (args, ctx) => {
+      const { id, confirm, ...data } = args;
+      // Only edits that decide which mailbox gets emptied, and how, need the stored rule.
+      if ([data.action, data.account, data.folder, data.action_parameter].some((v) => v !== undefined)) {
+        const stored = await api.request<MailRuleTarget>(`/mail_rules/${id}/`);
+        const after: MailRuleTarget = { ...stored, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) };
+        const differs = (field: keyof MailRuleTarget) => data[field] !== undefined && data[field] !== stored[field];
+        const asks =
+          changesMailbox(after.action) &&
+          (differs("action") || differs("account") || differs("folder") || (after.action === MOVE_MAIL && differs("action_parameter")));
+        if (asks) {
+          const verdict = await approval(ctx, {
+            tool: "update_mail_rule",
+            args,
+            summary: ["Change a mail rule so it changes the mailbox:", ...(await describeMailboxRule(api, after))],
+          });
+          if (verdict !== "approved") return verdict;
+        }
+      }
       const response = await api.request(`/mail_rules/${id}/`, {
         method: "PATCH",
         body: JSON.stringify(data),

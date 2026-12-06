@@ -339,3 +339,80 @@ describe("test_mail_account asks unless it tests the saved login (C1)", () => {
     assert.equal((posts()[0].body as Record<string, unknown>).confirm, undefined);
   });
 });
+
+describe("mail rules that delete or move mail ask (I3)", () => {
+  const DECLINED = { content: [{ type: "text" as const, text: "Not approved — nothing was changed." }] };
+  const RULES = {
+    7: { id: 7, name: "Invoices", account: 3, folder: "INBOX", action: 3, action_parameter: null },
+    8: { id: 8, name: "Cleanup", account: 3, folder: "INBOX", action: 2, action_parameter: "Archive" },
+  };
+  const rule = (extra: Record<string, unknown> = {}) => ({ name: "Rule", account: 3, ...extra });
+
+  for (const [action, words] of [[1, /deletes/], [2, /moves .*"Processed"/]] as const) {
+    test(`create_mail_rule with action ${action} asks, naming account, folder and action`, async () => {
+      const { call, requests, posts } = setup();
+      await call("create_mail_rule", rule({ action, action_parameter: "Processed", folder: "INBOX.Bills" }));
+      assert.equal(requests.length, 1);
+      const summary = requests[0].summary.join("\n");
+      assert.match(summary, words);
+      assert.match(summary, /"INBOX\.Bills"/);
+      assert.match(summary, /"imap\.example\.com:993"/);
+      assert.match(summary, /"me@example\.com"/);
+      assert.match(summary, /"Inbox"/, "the account's name");
+      assert.equal(posts().length, 1);
+      assert.equal((posts()[0].body as Record<string, unknown>).confirm, undefined);
+    });
+  }
+
+  test("create_mail_rule declined: nothing is created", async () => {
+    const { call, writes } = setup(STORED, { verdict: DECLINED });
+    assert.deepEqual(await call("create_mail_rule", rule({ action: 1 })), DECLINED);
+    assert.deepEqual(writes(), []);
+  });
+
+  for (const action of [undefined, 3, 4, 5]) {
+    test(`create_mail_rule with action ${action} doesn't ask`, async () => {
+      const { call, asked, posts } = setup();
+      await call("create_mail_rule", rule({ action }));
+      assert.equal(asked(), 0);
+      assert.equal(posts().length, 1);
+    });
+  }
+
+  test("update_mail_rule changing the action to delete asks; declined, nothing changes", async () => {
+    const { call, requests, writes } = setup(STORED, { verdict: DECLINED, rules: RULES });
+    assert.deepEqual(await call("update_mail_rule", { id: 7, action: 1 }), DECLINED);
+    assert.match(requests[0].summary.join("\n"), /deletes/);
+    assert.match(requests[0].summary.join("\n"), /"INBOX"/);
+    assert.deepEqual(writes(), []);
+  });
+
+  test("update_mail_rule changing where a move rule acts asks", async () => {
+    for (const change of [{ folder: "INBOX.Private" }, { account: 4 }, { action_parameter: "Trash" }]) {
+      const { call, asked, writes } = setup(STORED, { rules: RULES });
+      await call("update_mail_rule", { id: 8, ...change });
+      assert.equal(asked(), 1, JSON.stringify(change));
+      assert.equal(writes().length, 1);
+    }
+  });
+
+  test("update_mail_rule: a name-only edit, or the stored values sent back, never asks", async () => {
+    for (const [id, data] of [
+      [8, { name: "Renamed" }],
+      [8, { name: "Renamed", action: 2, folder: "INBOX", account: 3, action_parameter: "Archive" }],
+      [7, { action: 4 }],
+      [7, { folder: "INBOX.Other" }],
+    ] as const) {
+      const { call, asked, writes } = setup(STORED, { rules: RULES });
+      await call("update_mail_rule", { id, ...data });
+      assert.equal(asked(), 0, JSON.stringify(data));
+      assert.equal(writes().length, 1);
+    }
+  });
+
+  test("update_mail_rule: a name-only edit doesn't even read the rule", async () => {
+    const { call, calls } = setup(STORED, { rules: RULES });
+    await call("update_mail_rule", { id: 8, name: "Renamed" });
+    assert.deepEqual(calls.map((c) => c.method), ["PATCH"]);
+  });
+});

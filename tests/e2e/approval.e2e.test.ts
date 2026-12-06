@@ -219,6 +219,39 @@ describe("approval of critical actions (e2e)", () => {
       assert.equal(text(result), NOT_APPROVED);
     });
 
+    test("a mail rule that deletes mail asks; declined, none is created; a rename of a move rule doesn't ask", async () => {
+      const ruleNames = async () =>
+        (await harness.api.request<{ results: Array<{ name: string }> }>("/mail_rules/?page_size=1000")).results.map((r) => r.name);
+      const name = `approval-delete-${stamp}`;
+      const { prompt, result } = await callWithAnswer(
+        harness,
+        "create_mail_rule",
+        { name, account: accountId, folder: "INBOX", action: 1 },
+        { action: "decline" }
+      );
+      assert.ok(prompt.includes("deletes processed mail"), prompt);
+      assert.ok(prompt.includes('"imap.example.invalid:993"'), prompt);
+      assert.equal(text(result), NOT_APPROVED);
+      assert.ok(!(await ruleNames()).includes(name));
+
+      // A stored move rule, set up through the raw API, renamed through the tool: no prompt.
+      const moveRule = await harness.api.request<{ id: number }>("/mail_rules/", {
+        method: "POST",
+        body: JSON.stringify({ name: `approval-move-${stamp}`, account: accountId, action: 2, action_parameter: "Archive" }),
+      });
+      try {
+        const renamed: unknown = await harness.callToolRaw(
+          "update_mail_rule",
+          { id: moveRule.id, name: `approval-move-${stamp}-renamed`, action: 2, action_parameter: "Archive" },
+          firstRound
+        );
+        assert.ok(!isInputRequiredResult(renamed), "no prompt for a rename");
+        assert.ok((await ruleNames()).includes(`approval-move-${stamp}-renamed`));
+      } finally {
+        await harness.api.request(`/mail_rules/${moveRule.id}/`, { method: "DELETE" });
+      }
+    });
+
     test("test_mail_account of the saved login with the masked password doesn't ask", async () => {
       // No prompt: the test reaches Paperless, which answers the unreachable server with a bare 500.
       await assert.rejects(
