@@ -599,6 +599,7 @@ describe("mode off", () => {
       "update_workflow_action",
       "create_mail_account",
       "update_mail_account",
+      "test_mail_account",
     ]) {
       const confirm = (tools.get(name)!.schema as z.ZodRawShape).confirm as z.ZodTypeAny | undefined;
       assert.ok(confirm, `${name} has confirm`);

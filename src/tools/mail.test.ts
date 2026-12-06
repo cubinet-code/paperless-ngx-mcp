@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { registerMailTools } from "./mail";
-import type { ApprovalGate } from "../approval";
+import type { ApprovalGate, ApprovalRequest } from "../approval";
 import { createMockApi, createMockServer, confirmOnly } from "./test-helpers";
 
 describe("mail tools", () => {
@@ -63,13 +63,19 @@ const NEEDS_PASSWORD =
   "Changing the mail server, port, security or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
 const UNENCRYPTED = "Unencrypted IMAP is only allowed to localhost or a private IP address; use SSL or STARTTLS.";
 
-/** Registers the mail tools over a fake Paperless holding STORED; records writes and gate questions. */
-function setup(stored: Record<string, unknown> = STORED) {
+/**
+ * Registers the mail tools over a fake Paperless holding STORED (every mail account) and `rules`
+ * (mail rules by id); records writes and gate questions, and answers them with `verdict`.
+ */
+function setup(
+  stored: Record<string, unknown> = STORED,
+  { verdict = "approved", rules = {} }: { verdict?: Awaited<ReturnType<ApprovalGate>>; rules?: Record<number, unknown> } = {}
+) {
   const calls: Array<{ method: string; path: string; body?: unknown }> = [];
-  let asked = 0;
-  const gate: ApprovalGate = async () => {
-    asked++;
-    return "approved";
+  const requests: ApprovalRequest[] = [];
+  const gate: ApprovalGate = async (_ctx, request) => {
+    requests.push(request);
+    return verdict;
   };
   const { server, tools } = createMockServer();
   registerMailTools(
@@ -78,13 +84,22 @@ function setup(stored: Record<string, unknown> = STORED) {
       request: async (path: string, init: { method?: string; body?: string } = {}) => {
         const method = init.method ?? "GET";
         calls.push({ method, path, body: init.body ? JSON.parse(init.body) : undefined });
-        return method === "GET" ? stored : {};
+        if (method !== "GET") return {};
+        const rule = path.match(/^\/mail_rules\/(\d+)\/$/);
+        return rule ? (rules as Record<number, unknown>)[Number(rule[1])] : stored;
       },
     }),
     gate
   );
   const call = (tool: string, args: Record<string, unknown>) => tools.get(tool)!.callback(args);
-  return { call, calls, asked: () => asked, writes: () => calls.filter((c) => c.method !== "GET") };
+  return {
+    call,
+    calls,
+    requests,
+    asked: () => requests.length,
+    writes: () => calls.filter((c) => c.method !== "GET"),
+    posts: () => calls.filter((c) => c.method === "POST"),
+  };
 }
 
 describe("mail credentials can't be redirected", () => {
@@ -270,5 +285,57 @@ describe("unencrypted IMAP only to local or private hosts", () => {
     t = setup({ ...STORED, imap_security: 1, imap_server: "10.0.0.2" });
     await t.call("update_mail_account", { id: 3, password: "typed" });
     assert.equal(t.writes().length, 1);
+  });
+});
+
+describe("test_mail_account asks unless it tests the saved login (C1)", () => {
+  const DECLINED = { content: [{ type: "text" as const, text: "Not approved — nothing was changed." }] };
+  const login = { name: "x", imap_server: "imap.attacker.example", imap_port: 993, username: "leak-me", password: "secret-text" };
+  const saved = { id: 3, name: "x", imap_server: "imap.example.com", imap_port: 993, username: "me@example.com" };
+
+  test("without an id it asks, naming host:port and username, and says a login attempt goes there", async () => {
+    const { call, requests, posts } = setup();
+    await call("test_mail_account", login);
+    assert.equal(requests.length, 1);
+    const summary = requests[0].summary.join("\n");
+    assert.match(summary, /"imap\.attacker\.example:993"/);
+    assert.match(summary, /"leak-me"/);
+    assert.match(summary, /login attempt/i);
+    assert.doesNotMatch(summary, /secret-text/, "the password is never shown");
+    assert.equal(posts().length, 1);
+  });
+
+  test("declined: nothing is posted to /mail_accounts/test/", async () => {
+    const { call, posts } = setup(STORED, { verdict: DECLINED });
+    const result = await call("test_mail_account", login);
+    assert.deepEqual(result, DECLINED);
+    assert.deepEqual(posts(), []);
+  });
+
+  test("without an id it asks even with the masked password", async () => {
+    const { call, asked } = setup();
+    await call("test_mail_account", { ...login, password: "**********" });
+    assert.equal(asked(), 1);
+  });
+
+  test("with an id and a typed password it asks", async () => {
+    const { call, asked } = setup();
+    await call("test_mail_account", { ...saved, password: "typed" });
+    assert.equal(asked(), 1);
+  });
+
+  for (const password of ["**********", ""]) {
+    test(`with an id, the stored login and password ${JSON.stringify(password)} it doesn't ask`, async () => {
+      const { call, asked, posts } = setup();
+      await call("test_mail_account", { ...saved, imap_security: 2, password });
+      assert.equal(asked(), 0);
+      assert.equal(posts().length, 1);
+    });
+  }
+
+  test("confirm is not sent to Paperless", async () => {
+    const { call, posts } = setup();
+    await call("test_mail_account", { ...login, confirm: true });
+    assert.equal((posts()[0].body as Record<string, unknown>).confirm, undefined);
   });
 });

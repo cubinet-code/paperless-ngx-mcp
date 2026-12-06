@@ -224,26 +224,43 @@ export function registerMailTools(
   server.registerTool(
     "test_mail_account",
     {
-      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). With `id`, a different server, port, security or username needs the real password, not the mask. imap_security 1 (no encryption) is only allowed to localhost or a private IP address. Note: Paperless answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
+      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure); that check runs without an approval prompt. Any other test (no `id`, a typed password, or a changed server, port, security or username) sends a login attempt to the given server and asks for approval first. With `id`, a different server, port, security or username needs the real password, not the mask. imap_security 1 (no encryption) is only allowed to localhost or a private IP address. Note: Paperless answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
       inputSchema: z.object({
         id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
         ...mailAccountFields,
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.OUTBOUND,
     },
-    withErrorHandling(async (args) => {
-      refuseUnencryptedPublicHost(args.imap_security, args.imap_server);
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...account } = args;
+      refuseUnencryptedPublicHost(account.imap_security, account.imap_server);
       // With an id, Paperless swaps a masked password for the stored one: only for the stored login.
-      if (args.id !== undefined) {
-        const stored = await api.request<MailAccountTarget>(`/mail_accounts/${args.id}/`);
-        if (redirectsLogin(args, stored) && !isRealPassword(args.password)) throw new Error(NEEDS_PASSWORD);
-        if (isRealPassword(args.password)) {
-          refuseUnencryptedPublicHost(args.imap_security ?? stored.imap_security, args.imap_server);
+      let savedLogin = false;
+      if (account.id !== undefined) {
+        const stored = await api.request<MailAccountTarget>(`/mail_accounts/${account.id}/`);
+        if (redirectsLogin(account, stored) && !isRealPassword(account.password)) throw new Error(NEEDS_PASSWORD);
+        if (isRealPassword(account.password)) {
+          refuseUnencryptedPublicHost(account.imap_security ?? stored.imap_security, account.imap_server);
         }
+        savedLogin = !isRealPassword(account.password) && !redirectsLogin(account, stored);
+      }
+      // Anything but the saved login sends agent-chosen credentials to an agent-chosen server,
+      // where the username or password could carry document text: a person decides.
+      if (!savedLogin) {
+        const verdict = await approval(ctx, {
+          tool: "test_mail_account",
+          args,
+          summary: [
+            "Test a mail login. Paperless sends a login attempt (username and password) to:",
+            ...describeMailAccount(account),
+          ],
+        });
+        if (verdict !== "approved") return verdict;
       }
       const response = await api.request("/mail_accounts/test/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(account),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],

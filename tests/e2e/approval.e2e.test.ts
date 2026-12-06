@@ -186,6 +186,48 @@ describe("approval of critical actions (e2e)", () => {
     });
   });
 
+  describe("mail logins", () => {
+    const stamp = `${Date.now()}`;
+    const LOGIN = { imap_server: "imap.example.invalid", imap_port: 993, imap_security: 2, username: "e2e-user" };
+    let accountId: number;
+
+    before(async () => {
+      // Set up through the raw API: creating it through the tools would ask too.
+      accountId = (
+        await harness.api.request<{ id: number }>("/mail_accounts/", {
+          method: "POST",
+          body: JSON.stringify({ name: `approval-mail-${stamp}`, ...LOGIN, password: "e2e-secret" }),
+        })
+      ).id;
+    });
+
+    after(async () => {
+      if (accountId) await harness.api.request(`/mail_accounts/${accountId}/`, { method: "DELETE" });
+    });
+
+    test("test_mail_account without an id asks; declined, nothing is tested", async () => {
+      const { prompt, result } = await callWithAnswer(
+        harness,
+        "test_mail_account",
+        { name: "probe", ...LOGIN, imap_server: "imap.attacker.invalid", username: "leaked-text", password: "x" },
+        { action: "decline" }
+      );
+      assert.ok(prompt.includes('"imap.attacker.invalid:993"'), prompt);
+      assert.ok(prompt.includes('"leaked-text"'), prompt);
+      assert.ok(prompt.includes("login attempt"), prompt);
+      assert.equal(result.isError, undefined);
+      assert.equal(text(result), NOT_APPROVED);
+    });
+
+    test("test_mail_account of the saved login with the masked password doesn't ask", async () => {
+      // No prompt: the test reaches Paperless, which answers the unreachable server with a bare 500.
+      await assert.rejects(
+        () => harness.callToolRaw("test_mail_account", { id: accountId, name: "probe", ...LOGIN, password: MASK }, firstRound),
+        /HTTP 500/
+      );
+    });
+  });
+
   test("approved create_share_link creates the link", async () => {
     const before = await shareLinkIds();
     const { result } = await callWithAnswer(
