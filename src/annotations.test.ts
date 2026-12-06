@@ -82,6 +82,16 @@ describe("untrusted content and annotations", () => {
     }
   });
 
+  test("mail rule tools are destructive and outbound (a rule can delete or move mail on the IMAP server)", async () => {
+    const { tools } = await load();
+    for (const name of ["create_mail_rule", "update_mail_rule"]) {
+      const a = tools.find((t) => t.name === name)?.annotations;
+      assert.equal(a?.readOnlyHint, false, `${name} readOnlyHint`);
+      assert.equal(a?.destructiveHint, true, `${name} destructiveHint`);
+      assert.equal(a?.openWorldHint, true, `${name} openWorldHint`);
+    }
+  });
+
   test("edit_documents_bulk stays destructive; get_document_ai_suggestions stays read-only", async () => {
     const { tools } = await load();
     const bulk = tools.find((t) => t.name === "edit_documents_bulk")?.annotations;

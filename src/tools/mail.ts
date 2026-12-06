@@ -271,7 +271,7 @@ export function registerMailTools(
     {
       description: "Create a mail rule on a mail account: which folder and mails to consider, which attachments to import, and what to assign to the resulting documents.",
       inputSchema: z.object(mailRuleFields),
-      annotations: Annotations.CREATE,
+      annotations: Annotations.OUTBOUND_DESTRUCTIVE,
     },
     withErrorHandling(async (args) => {
       const response = await api.request("/mail_rules/", {
@@ -289,7 +289,7 @@ export function registerMailTools(
     {
       description: "Update fields on ONE mail rule (PATCH — only fields you supply are changed). E.g. switch assign_correspondent_from to 4 to stop creating a correspondent per sender.",
       inputSchema: z.object({ id: z.number(), ...z.object(mailRuleFields).partial().shape }),
-      annotations: Annotations.UPDATE,
+      annotations: Annotations.OUTBOUND_DESTRUCTIVE,
     },
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
