@@ -130,6 +130,11 @@ describe("edit_documents_bulk (e2e) — payload shapes accepted by current Paper
       () => harness.callTool("edit_documents_bulk", { all: true, filters: { correspondent__id: "abc" }, method: "add_tag", tag: 1 }),
       /HTTP 400/
     );
+    // Paperless ignores an empty value, so this would otherwise select every document.
+    await assert.rejects(
+      () => harness.callTool("edit_documents_bulk", { all: true, filters: { tags__id__all: "" }, method: "add_tag", tag: 1 }),
+      /Filter 'tags__id__all' is empty; Paperless would ignore it and change every document\./
+    );
     const tagged = await axios.get<{ tags: number[] }>(`${BASE_URL}/api/documents/${id}/`, {
       headers: { Authorization: `Token ${token}` },
       timeout: 10_000,

@@ -4,6 +4,7 @@ import axios from "axios";
 import { createHarness, type E2EHarness } from "./harness";
 import { ensureCustomField, findIdByName, seed } from "./setup/seed";
 
+const MASK = "**********";
 const BASE_URL = process.env.PAPERLESS_E2E_URL ?? "http://localhost:8001";
 
 interface Action {
@@ -71,6 +72,128 @@ describe("workflow actions & triggers (e2e) — Paperless 3.2 fields", () => {
       timeout: 10_000,
     });
     assert.deepEqual(stored.data.passwords, ["keep-me"]);
+  });
+
+  describe("webhook secrets", () => {
+    interface HookAction extends Action {
+      webhook: { id: number; url: string; use_params: boolean; headers: Record<string, string> | null; params: Record<string, string> | null; body: string | null; include_document: boolean };
+    }
+    interface HookWorkflow {
+      id: number;
+      actions: HookAction[];
+    }
+    let workflow: HookWorkflow;
+    const storedWorkflow = () => harness.api.request<HookWorkflow>(`/workflows/${workflow.id}/`);
+
+    before(async () => {
+      workflow = await harness.callTool<HookWorkflow>("create_workflow", {
+        name: `e2e-wf-secrets-${Date.now()}`,
+        enabled: false,
+        triggers: [{ type: 2, filter_filename: "never-matches-*" }],
+        actions: [
+          {
+            type: 4,
+            webhook: {
+              url: "https://hooks.example.invalid/in",
+              use_params: false,
+              headers: { Authorization: "Bearer s3cret" },
+              params: { token: "param-secret" },
+              body: "payload",
+              include_document: true,
+            },
+          },
+        ],
+      });
+    });
+
+    after(async () => {
+      await harness.callTool("delete_workflow", { id: workflow.id, confirm: true }).catch(() => {});
+    });
+
+    test("every read masks header and param values, keeping keys, URL and body", async () => {
+      const results = [
+        await harness.callTool<HookWorkflow>("create_workflow", {
+          name: `e2e-wf-secrets-echo-${Date.now()}`,
+          enabled: false,
+          triggers: [{ type: 2, filter_filename: "never-matches-*" }],
+          actions: [{ type: 4, webhook: { url: "https://hooks.example.invalid/echo", headers: { Authorization: "Bearer echo-secret" } } }],
+        }),
+        await harness.callTool<HookWorkflow>("get_workflow", { id: workflow.id }),
+        (await harness.callTool<{ results: HookWorkflow[] }>("list_workflows", { page_size: 100 })).results.find((w) => w.id === workflow.id)!,
+      ];
+      await harness.callTool("delete_workflow", { id: results[0].id, confirm: true });
+      for (const w of results) {
+        const hook = w.actions[0].webhook;
+        assert.ok(Object.values(hook.headers!).every((v) => v === MASK), JSON.stringify(hook));
+      }
+      const hook = results[1].actions[0].webhook;
+      assert.deepEqual(hook.headers, { Authorization: MASK });
+      assert.deepEqual(hook.params, { token: MASK });
+      assert.equal(hook.url, "https://hooks.example.invalid/in");
+      assert.equal(hook.body, "payload");
+
+      const action = await harness.callTool<HookAction>("get_workflow_action", { id: workflow.actions[0].id });
+      assert.deepEqual(action.webhook.headers, { Authorization: MASK });
+      const actions = await harness.callTool<{ results: HookAction[] }>("list_workflow_actions", { page_size: 100 });
+      assert.deepEqual(actions.results.find((a) => a.id === action.id)!.webhook.params, { token: MASK });
+    });
+
+    test("update_workflow sending the masked list back keeps the stored secrets", async () => {
+      const fetched = await harness.callTool<HookWorkflow>("get_workflow", { id: workflow.id });
+      await harness.callTool("update_workflow", { id: workflow.id, actions: fetched.actions });
+
+      const stored = (await storedWorkflow()).actions[0].webhook;
+      assert.deepEqual(stored.headers, { Authorization: "Bearer s3cret" });
+      assert.deepEqual(stored.params, { token: "param-secret" });
+      assert.equal(stored.id, workflow.actions[0].webhook.id, "the settings row is the same one");
+    });
+
+    test("a new URL with the masked values keeps the secrets (and the rest of the settings) in the same row", async () => {
+      const fetched = await harness.callTool<HookWorkflow>("get_workflow", { id: workflow.id });
+      const [action] = fetched.actions;
+      await harness.callTool("update_workflow", {
+        id: workflow.id,
+        actions: [{ ...action, webhook: { ...action.webhook, url: "https://hooks.example.invalid/moved" } }],
+      });
+
+      const stored = (await storedWorkflow()).actions[0].webhook;
+      assert.equal(stored.url, "https://hooks.example.invalid/moved");
+      assert.deepEqual(stored.headers, { Authorization: "Bearer s3cret" });
+      assert.deepEqual(stored.params, { token: "param-secret" });
+      assert.equal(stored.use_params, false);
+      assert.equal(stored.include_document, true);
+    });
+
+    test("settings sent without their id are refused, and the stored row is untouched", async () => {
+      const before = await storedWorkflow();
+      const [action] = before.actions;
+      await assert.rejects(
+        () => harness.callTool("update_workflow", { id: workflow.id, actions: [{ id: action.id, type: 4, webhook: { url: "https://hooks.example.invalid/fresh" } }] }),
+        /webhook settings of action \d+ must include their id/
+      );
+      assert.deepEqual(await storedWorkflow(), before);
+    });
+
+    test("masked values can't be copied into a new workflow", async () => {
+      const fetched = await harness.callTool<HookWorkflow>("get_workflow", { id: workflow.id });
+      const copy = fetched.actions.map(({ id: _id, ...rest }) => ({ ...rest, webhook: { ...rest.webhook, id: undefined } }));
+      await assert.rejects(
+        () => harness.callTool("create_workflow", { name: "copy", triggers: [{ type: 2 }], actions: copy }),
+        /Masked header and parameter values can't be copied into a new action/
+      );
+    });
+
+    test("update_workflow_action refuses webhook and email settings instead of failing with HTTP 500", async () => {
+      const [action] = (await storedWorkflow()).actions;
+      await assert.rejects(
+        () => harness.callTool("update_workflow_action", { id: action.id, webhook: { id: action.webhook.id, url: "https://hooks.example.invalid/x" } }),
+        /can't change an action's webhook settings.*update_workflow/
+      );
+      await assert.rejects(
+        () => harness.callTool("update_workflow_action", { id: action.id, email: { subject: "s", body: "b", to: "a@example.invalid" } }),
+        /can't change an action's email settings/
+      );
+    });
   });
 
   test("move to trash (6), remote OCR (7) and apply AI suggestions (8) are accepted", async () => {

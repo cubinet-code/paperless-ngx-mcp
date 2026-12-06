@@ -391,6 +391,29 @@ describe("edit_documents_bulk — selection by filter", () => {
     });
   }
 
+  for (const [label, value] of [["an empty string", ""], ["a blank string", "  "], ["null", null], ["an empty array", []]] as const) {
+    test(`refuses a filter whose value is ${label}, which Paperless would ignore and so select every document`, async () => {
+      const { calls, previews, api } = bulkEditCapture();
+      const { server, tools } = createMockServer();
+      registerDocumentTools(server, api);
+
+      await assert.rejects(
+        () =>
+          tools.get("edit_documents_bulk")!.callback({
+            all: true,
+            filters: { correspondent__id: 12, tags__id__all: value },
+            method: "add_tag",
+            tag: 1,
+          }),
+        (err: Error) => {
+          assert.equal(err.message, "Filter 'tags__id__all' is empty; Paperless would ignore it and change every document.");
+          return true;
+        }
+      );
+      assert.equal(calls.length + previews.length, 0);
+    });
+  }
+
   for (const [label, args, message] of [
     ["all without filters", { all: true, method: "delete", confirm: true }, /non-empty `filters`/],
     ["all with empty filters", { all: true, filters: {}, method: "add_tag", tag: 1 }, /non-empty `filters`/],

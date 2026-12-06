@@ -122,6 +122,24 @@ export function restoreMaskedWebhookValues<T extends WebhookSettings | null | un
   };
 }
 
+/** Shown when a changed webhook URL will receive header and param values that were stored for the old one. */
+const KEEPS_STORED_VALUES = "Keeps the stored header/param values (sent to the new URL)";
+
+/**
+ * Whether the write leaves any stored header or param value in place: sent back
+ * masked or unchanged, or left out of a settings object that names its row
+ * (Paperless then keeps the stored map).
+ */
+function keepsStoredValues(next: WebhookSettings, stored: WebhookSettings | null | undefined): boolean {
+  if (!stored || (next.id != null && next.id !== stored.id)) return false;
+  const restored = restoreMaskedWebhookValues(next, stored);
+  return (["headers", "params"] as const).some((field) => {
+    const kept = stored[field];
+    const after = restored[field] === undefined && next.id != null ? kept : restored[field];
+    return !!kept && !!after && Object.entries(after).some(([key, value]) => kept[key] === value);
+  });
+}
+
 /** Whether a sent header or param map differs from the stored one; masked values of stored keys are unchanged. */
 function mapChanged(next: Record<string, string> | null | undefined, stored: Record<string, string> | null | undefined): boolean {
   if (next === undefined) return false;
@@ -182,6 +200,9 @@ export function outboundChanges(
           ["headers", "headers"],
           ["body", "body"],
         ]);
+  if (next.type === WEBHOOK && changes.includes("URL changed") && next.webhook && keepsStoredValues(next.webhook, stored.webhook)) {
+    changes.push(KEEPS_STORED_VALUES);
+  }
   return changes.length > 0 ? changes : undefined;
 }
 
@@ -192,7 +213,10 @@ export function outboundChanges(
 export function describeOutboundAction(action: OutboundActionShape, changes?: "new" | string[]): string {
   const config = action.type === EMAIL ? action.email : action.webhook;
   const attached = config?.include_document ? ", with the document attached" : "";
-  const changed = Array.isArray(changes) ? ` — ${changes.join(", ")}` : "";
+  const listed = Array.isArray(changes) ? changes.filter((change) => change !== KEEPS_STORED_VALUES) : [];
+  const changed =
+    (listed.length > 0 ? ` — ${listed.join(", ")}` : "") +
+    (Array.isArray(changes) && changes.includes(KEEPS_STORED_VALUES) ? `\n${KEEPS_STORED_VALUES}` : "");
   if (action.type === EMAIL) {
     return `Sends an email to ${quoteAddresses(action.email?.to ?? "") || "(no recipient)"}${attached}${changed}`;
   }

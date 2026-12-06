@@ -267,9 +267,9 @@ const ASKS: Case[] = [
     ] as Array<[Record<string, unknown>, string]>
   ).map(
     ([changes, shown]): Case => ({
-      name: `update_workflow_action changing webhook ${JSON.stringify(changes)}`,
-      tool: "update_workflow_action",
-      args: { id: 21, webhook: hook(changes) },
+      name: `update_workflow changing webhook ${JSON.stringify(changes)}`,
+      tool: "update_workflow",
+      args: { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook(changes) }, assignAction(22)] },
       shows: ['"Send to accountant"', 'host "hooks.example.net"', shown],
     })
   ),
@@ -283,9 +283,9 @@ const ASKS: Case[] = [
     ] as Array<[Record<string, unknown>, string]>
   ).map(
     ([changes, shown]): Case => ({
-      name: `update_workflow_action changing email ${JSON.stringify(changes)}`,
-      tool: "update_workflow_action",
-      args: { id: 24, email: mail(changes) },
+      name: `update_workflow changing email ${JSON.stringify(changes)}`,
+      tool: "update_workflow",
+      args: { id: 3, actions: [assignAction(22), { ...emailAction(24, "acct@example.com"), email: mail(changes) }] },
       shows: ['"Send to accountant"', shown],
     })
   ),
@@ -296,9 +296,9 @@ const ASKS: Case[] = [
     shows: ['host "evil.example.com"'],
   },
   {
-    name: "update_workflow_action changing the email recipient",
-    tool: "update_workflow_action",
-    args: { id: 21, type: 3, email: { subject: "s", body: "b", to: "new@example.com" } },
+    name: "update_workflow turning the webhook action into an email action",
+    tool: "update_workflow",
+    args: { id: 3, actions: [{ id: 21, type: 3, email: { subject: "s", body: "b", to: "new@example.com" } }, assignAction(22)] },
     shows: ['"Send to accountant"', '"new@example.com"'],
   },
   {
@@ -464,9 +464,7 @@ describe("everything else runs without asking", () => {
     { name: "update_workflow renaming", tool: "update_workflow", args: { id: 3, name: "Renamed" }, shows: [] },
     { name: "update_workflow sending the stored actions back unchanged", tool: "update_workflow", args: { id: 3, actions: STORED_WORKFLOW.actions }, shows: [] },
     { name: "update_workflow sending masked header and param values back", tool: "update_workflow", args: { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) }, assignAction(22)] }, shows: [] },
-    { name: "update_workflow_action sending the stored webhook back", tool: "update_workflow_action", args: { id: 21, webhook: hook({}) }, shows: [] },
-    { name: "update_workflow_action sending a masked header back", tool: "update_workflow_action", args: { id: 21, webhook: hook({ headers: { Authorization: MASK } }) }, shows: [] },
-    { name: "update_workflow_action sending the stored email back", tool: "update_workflow_action", args: { id: 24, email: mail({}) }, shows: [] },
+    { name: "update_workflow sending the stored email back", tool: "update_workflow", args: { id: 3, actions: [assignAction(22), emailAction(24, "acct@example.com")] }, shows: [] },
     { name: "create_workflow_action assignment", tool: "create_workflow_action", args: { type: 1, assign_tags: [1] }, shows: [] },
     { name: "update_mail_account name only", tool: "update_mail_account", args: { id: 5, name: "Renamed" }, shows: [] },
     { name: "update_mail_account sending the masked password back", tool: "update_mail_account", args: { id: 5, password: MASK }, shows: [] },
@@ -485,19 +483,57 @@ describe("everything else runs without asking", () => {
 });
 
 describe("masked header and param values keep the stored ones", () => {
-  test("update_workflow and update_workflow_action write the stored secret, not the asterisks", async () => {
+  test("update_workflow writes the stored secret, not the asterisks", async () => {
     const { call, writes } = setup(DECLINED);
     await call("update_workflow", {
       id: 3,
       actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) }],
     });
-    await call("update_workflow_action", { id: 21, webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) });
-    const [workflow, action] = writes.map((w) => w.body as Record<string, any>);
-    for (const webhook of [workflow.actions[0].webhook, action.webhook]) {
-      assert.deepEqual(webhook.headers, { Authorization: "Bearer s3cret" });
-      assert.deepEqual(webhook.params, { k: "v" });
-    }
+    const [workflow] = writes.map((w) => w.body as Record<string, any>);
+    const webhook = workflow.actions[0].webhook;
+    assert.deepEqual(webhook.headers, { Authorization: "Bearer s3cret" });
+    assert.deepEqual(webhook.params, { k: "v" });
   });
+});
+
+describe("a changed webhook URL says that stored header and param values still go with it", () => {
+  const KEEPS = "Keeps the stored header/param values (sent to the new URL)";
+  const NEW_URL = "https://new.example.net/hook";
+  const update = (webhook: Record<string, unknown>) => ({
+    id: 3,
+    actions: [{ ...webhookAction(21, OLD_URL), webhook }, assignAction(22)],
+  });
+  const { headers: _h, params: _p, ...WITHOUT_MAPS } = hook({});
+
+  const SAYS: Array<[string, Record<string, unknown>]> = [
+    ["masked values restored", hook({ url: NEW_URL, headers: { Authorization: MASK }, params: { k: MASK } })],
+    ["maps left out (Paperless keeps the stored ones)", { ...WITHOUT_MAPS, url: NEW_URL }],
+    ["the stored values sent back in clear", hook({ url: NEW_URL })],
+    ["only the headers kept, the params replaced", hook({ url: NEW_URL, params: { k: "new" } })],
+    ["only the params kept, the headers dropped", hook({ url: NEW_URL, headers: {}, params: { k: MASK } })],
+  ];
+  for (const [name, webhook] of SAYS) {
+    test(`says so: ${name}`, async () => {
+      const { call, asked } = setup();
+      await call("update_workflow", update(webhook));
+      assert.equal(asked.length, 1);
+      assert.ok(asked[0].summary.join("\n").includes(KEEPS), asked[0].summary.join("\n"));
+    });
+  }
+
+  const SILENT: Array<[string, Record<string, unknown>]> = [
+    ["both maps replaced with new values", hook({ url: NEW_URL, headers: { Authorization: "Bearer other" }, params: { k: "new" } })],
+    ["both maps emptied", hook({ url: NEW_URL, headers: {}, params: {} })],
+    ["the URL unchanged", hook({ body: "changed" })],
+  ];
+  for (const [name, webhook] of SILENT) {
+    test(`doesn't say so: ${name}`, async () => {
+      const { call, asked } = setup();
+      await call("update_workflow", update(webhook));
+      assert.equal(asked.length, 1);
+      assert.ok(!asked[0].summary.join("\n").includes(KEEPS), asked[0].summary.join("\n"));
+    });
+  }
 });
 
 describe("mode off", () => {

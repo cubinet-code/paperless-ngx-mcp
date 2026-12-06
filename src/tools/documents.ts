@@ -286,6 +286,13 @@ export function registerDocumentTools(
         if (documents && documents.length > 0) {
           throw new Error("Pass either `documents` or `all` + `filters`, not both.");
         }
+        // Paperless ignores a filter with an empty value, so it would not narrow the selection.
+        const isEmptyValue = (value: unknown) =>
+          value === null || value === undefined || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+        const empty = Object.entries(filters).find(([, value]) => isEmptyValue(value));
+        if (empty) {
+          throw new Error(`Filter '${empty[0]}' is empty; Paperless would ignore it and change every document.`);
+        }
         const unsupported = Object.keys(filters).filter(
           (key) => !BULK_SELECTION_FILTER_KEYS.has(key)
         );

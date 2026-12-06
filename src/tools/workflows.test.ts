@@ -175,3 +175,148 @@ describe("trigger filter descriptions say which trigger types use them", () => {
   });
 });
 
+
+const hookSettings = {
+  id: 50,
+  url: "https://hooks.example.net/in",
+  use_params: true,
+  as_json: false,
+  params: { token: "param-secret" },
+  headers: { Authorization: "Bearer s3cret", "X-Other": "other-secret" },
+  body: "{{ title }}",
+  include_document: false,
+};
+const hookAction = { id: 21, type: 4, webhook: hookSettings, passwords: null };
+const hookWorkflow = { id: 3, name: "wf", triggers: [{ id: 1, type: 2 }], actions: [hookAction] };
+const emailSettings = { id: 60, subject: "s", body: "b", to: "a@example.com", include_document: true };
+const emailAction = { id: 24, type: 3, email: emailSettings, passwords: null };
+
+describe("webhook header and param values are masked on read", () => {
+  test("every tool that returns workflow actions masks them, keeping keys, url and body", async () => {
+    const page = (results: unknown[]) => ({ count: results.length, next: null, previous: null, results });
+    const { tools } = setup({
+      "GET /workflows/3/": hookWorkflow,
+      "GET /workflows/": page([hookWorkflow]),
+      "GET /workflow_actions/21/": hookAction,
+      "GET /workflow_actions/": page([hookAction]),
+    });
+
+    const outputs = await Promise.all([
+      tools.get("get_workflow")!.callback({ id: 3 }),
+      tools.get("list_workflows")!.callback({}),
+      tools.get("get_workflow_action")!.callback({ id: 21 }),
+      tools.get("list_workflow_actions")!.callback({}),
+    ]);
+
+    for (const out of outputs) {
+      const text = JSON.stringify(getTextContent(out));
+      assert.doesNotMatch(text, /s3cret|other-secret|param-secret/);
+    }
+    const webhook = (getTextContent(outputs[2]) as typeof hookAction).webhook;
+    assert.deepEqual(webhook.headers, { Authorization: MASK, "X-Other": MASK });
+    assert.deepEqual(webhook.params, { token: MASK });
+    assert.equal(webhook.url, hookSettings.url);
+    assert.equal(webhook.body, hookSettings.body);
+    assert.equal(webhook.id, 50);
+  });
+
+  test("a webhook without headers or params, and other action types, pass through", async () => {
+    const bare = { id: 22, type: 4, webhook: { ...hookSettings, headers: null, params: null }, passwords: null };
+    const { tools } = setup({ "GET /workflow_actions/22/": bare, "GET /workflow_actions/24/": emailAction });
+    assert.deepEqual(getTextContent(await tools.get("get_workflow_action")!.callback({ id: 22 })), bare);
+    assert.deepEqual(getTextContent(await tools.get("get_workflow_action")!.callback({ id: 24 })), emailAction);
+  });
+
+  test("update_workflow's description says what a replaced list does", () => {
+    const { tools } = setup({});
+    assert.match(tools.get("update_workflow")!.description, /Triggers and actions not included are deleted\./);
+  });
+});
+
+describe("masked webhook values can't be copied into a new action", () => {
+  const masked = { url: "https://hooks.example.net/in", headers: { Authorization: MASK } };
+
+  test("create_workflow and create_workflow_action refuse them, before any call", async () => {
+    const { calls, tools } = setup({});
+    await assert.rejects(
+      () => tools.get("create_workflow")!.callback({ name: "copy", triggers: [{ type: 2 }], actions: [{ type: 4, webhook: masked }] }),
+      /Masked header and parameter values can't be copied into a new action/
+    );
+    await assert.rejects(
+      () => tools.get("create_workflow_action")!.callback({ type: 4, webhook: { url: "https://x.example", params: { k: MASK } } }),
+      /Masked header and parameter values can't be copied into a new action/
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  test("update_workflow refuses them on an action that isn't stored in the workflow", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": hookWorkflow });
+    await assert.rejects(
+      () => tools.get("update_workflow")!.callback({ id: 3, actions: [hookAction, { type: 4, webhook: masked }] }),
+      /Masked header and parameter values can't be copied into a new action/
+    );
+    assert.ok(calls.every((c) => c.method === "GET"), "must not PATCH");
+  });
+});
+
+describe("update_workflow keeps the settings row it updates", () => {
+  test("a webhook or email object without the stored id is refused: Paperless would create a fresh row of defaults", async () => {
+    const { calls, tools } = setup({ "GET /workflows/3/": { ...hookWorkflow, actions: [hookAction, emailAction] } });
+    const { id: _hookId, ...hookWithoutId } = hookSettings;
+    const { id: _mailId, ...mailWithoutId } = emailSettings;
+
+    await assert.rejects(
+      () => tools.get("update_workflow")!.callback({ id: 3, actions: [{ id: 21, type: 4, webhook: hookWithoutId }, emailAction] }),
+      /webhook settings of action 21 must include their id \(50\)/
+    );
+    await assert.rejects(
+      () => tools.get("update_workflow")!.callback({ id: 3, actions: [hookAction, { id: 24, type: 3, email: mailWithoutId }] }),
+      /email settings of action 24 must include their id \(60\)/
+    );
+    assert.ok(calls.every((c) => c.method === "GET"), "must not PATCH");
+  });
+
+  test("with the id, or for an action that has no such settings yet, it goes through", async () => {
+    const assign = { id: 22, type: 1, assign_tags: [1] };
+    const { calls, tools } = setup({
+      "GET /workflows/3/": { ...hookWorkflow, actions: [hookAction, assign] },
+      "PATCH /workflows/3/": hookWorkflow,
+    });
+    const { id: _id, ...hookWithoutId } = hookSettings;
+    await tools.get("update_workflow")!.callback({
+      id: 3,
+      actions: [hookAction, { id: 22, type: 4, webhook: hookWithoutId }],
+      confirm: true, // the default gate has prompts off: a new webhook needs confirm
+    });
+    assert.equal(calls.filter((c) => c.method === "PATCH").length, 1);
+  });
+});
+
+describe("update_workflow_action refuses webhook and email settings", () => {
+  // Paperless 3.5.1 answers HTTP 500 to a write of /workflow_actions/<id>/ that carries them.
+  for (const [field, value] of [["webhook", { url: "https://hooks.example.net/x" }], ["email", { subject: "s", body: "b", to: "a@example.com" }]] as const) {
+    test(`a ${field} object is refused up front, pointing to update_workflow`, async () => {
+      const { calls, tools } = setup({});
+      await assert.rejects(
+        () => tools.get("update_workflow_action")!.callback({ id: 21, [field]: value }),
+        (err: Error) => {
+          assert.match(err.message, new RegExp(`can't change an action's ${field} settings`));
+          assert.match(err.message, /update_workflow/);
+          return true;
+        }
+      );
+      assert.equal(calls.length, 0, "no read, no write");
+    });
+  }
+
+  test("changing other fields still works", async () => {
+    const { calls, tools } = setup({ "PATCH /workflow_actions/21/": hookAction });
+    await tools.get("update_workflow_action")!.callback({ id: 21, assign_title: "x" });
+    assert.equal(calls.length, 1);
+  });
+
+  test("the description says so", () => {
+    const { tools } = setup({});
+    assert.match(tools.get("update_workflow_action")!.description, /can't change webhook or email settings.*update_workflow/);
+  });
+});

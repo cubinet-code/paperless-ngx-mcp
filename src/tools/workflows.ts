@@ -186,13 +186,30 @@ const isMask = (value: string) => /^\*+$/.test(value);
 interface MaskableAction {
   id?: number | null;
   passwords?: string[] | null;
+  webhook?: OutboundActionShape["webhook"];
   [key: string]: unknown;
 }
 
+const maskValues = (map: Record<string, string>) => Object.fromEntries(Object.keys(map).map((key) => [key, PASSWORD_MASK]));
+
+/** Hides PDF passwords and webhook header/param values (which usually carry credentials); keys, URL and body stay. */
 function maskAction<T>(action: T): T {
   const a = action as MaskableAction | null;
-  if (!a || !Array.isArray(a.passwords)) return action;
-  return { ...a, passwords: a.passwords.map(() => PASSWORD_MASK) } as T;
+  if (!a) return action;
+  let masked = a;
+  if (Array.isArray(a.passwords)) masked = { ...masked, passwords: a.passwords.map(() => PASSWORD_MASK) };
+  const { webhook } = a;
+  if (webhook && (webhook.headers || webhook.params)) {
+    masked = {
+      ...masked,
+      webhook: {
+        ...webhook,
+        ...(webhook.headers ? { headers: maskValues(webhook.headers) } : {}),
+        ...(webhook.params ? { params: maskValues(webhook.params) } : {}),
+      },
+    };
+  }
+  return masked as T;
 }
 
 function maskWorkflow<T>(workflow: T): T {
@@ -222,6 +239,17 @@ function refuseMaskedPasswords(actions: MaskableAction[]): void {
   if (actions.some((a) => a.passwords?.some(isMask))) {
     throw new Error(
       "Masked passwords can't be copied into a new action — Paperless only stores them on the original. Provide the real passwords."
+    );
+  }
+}
+
+const hasMaskedWebhookValues = (action: OutboundActionShape) =>
+  [action.webhook?.headers, action.webhook?.params].some((map) => map && Object.values(map).some(isMask));
+
+function refuseMaskedWebhookValues(actions: OutboundActionShape[]): void {
+  if (actions.some(hasMaskedWebhookValues)) {
+    throw new Error(
+      "Masked header and parameter values can't be copied into a new action — Paperless only stores them on the original. Provide the real values."
     );
   }
 }
@@ -282,6 +310,7 @@ export function registerWorkflowTools(
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...action } = args;
       refuseMaskedPasswords([action]);
+      refuseMaskedWebhookValues([action]);
       if (outboundChanges(action, undefined)) {
         const verdict = await approval(ctx, {
           tool: "create_workflow_action",
@@ -303,7 +332,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "update_workflow_action",
     {
-      description: "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. To change the actions of a whole workflow, see update_workflow.",
+      description: "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. It can't change webhook or email settings (Paperless 3.5.1 answers HTTP 500 to that): use update_workflow with the complete actions list from get_workflow for those, and for anything else that changes the actions of a whole workflow.",
       inputSchema: z.object({
         id: z.number(),
         type: workflowActionType.optional(),
@@ -314,6 +343,13 @@ export function registerWorkflowTools(
     },
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
+      for (const field of ["webhook", "email"] as const) {
+        if (data[field]) {
+          throw new Error(
+            `update_workflow_action can't change an action's ${field} settings: Paperless 3.5.1 answers HTTP 500 to that. Use update_workflow with the complete actions list from get_workflow (the settings keep their id).`
+          );
+        }
+      }
       const keepPasswords = keepsStoredPasswords(data.passwords);
       if (keepPasswords || mayBeOutbound(data)) {
         const current = await api.request<MaskableAction & OutboundActionShape>(`/workflow_actions/${id}/`);
@@ -345,7 +381,6 @@ export function registerWorkflowTools(
           // passwords have to be sent back rather than left out.
           data.passwords = current.passwords;
         }
-        if (data.webhook) data.webhook = restoreMaskedWebhookValues(data.webhook, current.webhook);
       }
       const response = await api.request(`/workflow_actions/${id}/`, {
         method: "PATCH",
@@ -530,6 +565,7 @@ export function registerWorkflowTools(
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...workflow } = args;
       refuseMaskedPasswords(workflow.actions);
+      refuseMaskedWebhookValues(workflow.actions);
       const outbound = workflow.actions.filter((a) => outboundChanges(a, undefined));
       if (outbound.length > 0) {
         const verdict = await approval(ctx, {
@@ -555,7 +591,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "update_workflow",
     {
-      description: "Update ONE workflow (PATCH). name/order/enabled change only when passed. ⚠️ `triggers` and `actions`, when passed, REPLACE the workflow's whole list: entries with an `id` update that existing item, entries without an `id` are created, and existing items you leave out are DELETED. To edit one action, call get_workflow first and send back the complete list with your change.",
+      description: "Update ONE workflow (PATCH). name/order/enabled change only when passed. ⚠️ `triggers` and `actions`, when passed, REPLACE the workflow's whole list: entries with an `id` update that existing item, entries without an `id` are created. Triggers and actions not included are deleted. To edit one action, call get_workflow first and send back the complete list with your change: a webhook or email settings object must keep its `id`, and header or param values shown as ********** keep the stored values.",
       inputSchema: z.object({
         id: z.number(),
         name: z.string().min(1).max(256).optional(),
@@ -579,6 +615,16 @@ export function registerWorkflowTools(
           action.id == null ? undefined : current.actions.find((a) => a.id === action.id);
         const actions = data.actions.map((action) => {
           const stored = storedAction(action);
+          // Settings sent without their id make Paperless create a fresh row and reset every omitted field.
+          for (const field of ["webhook", "email"] as const) {
+            const keptId = stored?.[field]?.id;
+            if (action[field] && action[field]!.id == null && keptId != null) {
+              throw new Error(
+                `The ${field} settings of action ${action.id} must include their id (${keptId}): without it Paperless creates new settings and resets every field you leave out to its default. Send the action as get_workflow returns it, with your change.`
+              );
+            }
+          }
+          if (!stored?.webhook) refuseMaskedWebhookValues([action]);
           const restored = action.webhook
             ? { ...action, webhook: restoreMaskedWebhookValues(action.webhook, stored?.webhook) }
             : action;

@@ -45,8 +45,12 @@ describe("mail accounts & rules (e2e)", () => {
     });
     assert.equal(updated.imap_port, 143);
 
-    const listed = await harness.callTool<{ results: Array<{ id: number }> }>("list_mail_accounts", {});
+    const listed = await harness.callTool<{ results: Array<{ id: number; password: string }> }>("list_mail_accounts", {});
     assert.ok(listed.results.some((a) => a.id === accountId));
+    // The IMAP password never comes back in clear, from any read.
+    const fetched = await harness.callTool<{ password: string }>("get_mail_account", { id: accountId });
+    assert.equal(fetched.password, "**********");
+    assert.ok(listed.results.every((a) => a.password === "**********"), JSON.stringify(listed.results.map((a) => a.password)));
   });
 
   test("changing the server without the password is refused and leaves the stored account unchanged", async () => {
