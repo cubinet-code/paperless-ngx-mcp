@@ -129,6 +129,8 @@ export function createTokenAuth({
     verify(check.token)
       .then((verdict) => {
         if (verdict === "valid") {
+          // Paperless answers again: a later outage is news and gets logged again.
+          loggedKinds.clear();
           badUntil.delete(check.hash);
           remember(goodAt, check.hash, Date.now(), maxCacheEntries);
         } else {

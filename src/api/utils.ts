@@ -71,11 +71,12 @@ export function describeErrorBody(data: unknown): string | undefined {
 
 /**
  * A credential after "token" or "bearer" (any case): `Token x`,
- * `authorization: bearer x`, `?token=x`, `"token": "x"`. The value only
+ * `authorization: bearer x`, `?access_token=x`, `"api_token": "x"`,
+ * `Token%20x` (URL-encoded). The value only
  * counts if it looks like a secret (16+ characters, or any digit), so prose
  * like "Token check failed" is left alone.
  */
-const CREDENTIAL = /(\b(?:token|bearer)\b(?:["']?\s*[:=]\s*["']?|\s+))([A-Za-z0-9._~+/=-]+)/gi;
+const CREDENTIAL = /((?<![A-Za-z0-9])(?:token|bearer)\b(?:["']?\s*[:=]\s*["']?|\s+|%20))([A-Za-z0-9._~+/=-]+)/gi;
 const looksLikeSecret = (value: string) => value.length >= 16 || /\d/.test(value);
 
 /** Hides credentials in text shown to a client, including `token` itself wherever it appears. */

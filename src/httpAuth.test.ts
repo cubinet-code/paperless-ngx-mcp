@@ -244,6 +244,26 @@ describe("createTokenAuth", () => {
     }
   });
 
+  test("a failure kind is logged again once a token check has succeeded in between", async (t) => {
+    const logged: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => logged.push(args.map(String).join(" ")));
+    let down = true;
+    const { server, call } = await serve(async () => {
+      if (down) throw Object.assign(new Error("Service Unavailable"), { status: 503 });
+      return "valid";
+    });
+    servers.push(server);
+    await call("Bearer one");
+    await call("Bearer two");
+    assert.equal(logged.length, 1, "an outage is logged once");
+    down = false;
+    assert.equal((await call("Bearer three")).status, 200);
+    down = true;
+    await call("Bearer four");
+    await call("Bearer five");
+    assert.equal(logged.length, 2, "a later outage is logged again, once");
+  });
+
   test("a token verified good in the last 5 minutes is still let in while the checks are full", { timeout: 10_000 }, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 0 });
     const { verify: slow, release } = gated();

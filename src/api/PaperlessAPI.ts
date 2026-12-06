@@ -501,7 +501,7 @@ export class PaperlessAPI {
       }
       if (axios.isAxiosError(error)) {
         // axios cuts the stream off as soon as it passes maxContentLength.
-        if (options.maxBytes !== undefined && error.message.includes("maxContentLength")) {
+        if (options.maxBytes !== undefined && error.code === "ERR_BAD_RESPONSE" && error.message.includes("maxContentLength")) {
           throw this.error(`The answer is larger than ${options.maxBytes} bytes (${method} ${path}).`, { tooLarge: true });
         }
         const status = error.response?.status;

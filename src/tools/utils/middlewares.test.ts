@@ -66,6 +66,18 @@ describe("withErrorHandling", () => {
     }
   });
 
+  test("tokens in compound keys and URL-encoded text are replaced", async () => {
+    for (const [input, expected] of [
+      [`GET /x/?access_token=${TOKEN}&a=1`, "GET /x/?access_token=***&a=1"],
+      [`{"api_token":"${TOKEN}"}`, `{"api_token":"***"}`],
+      [`auth_token: ${TOKEN}`, "auth_token: ***"],
+      [`Authorization=Token%20${TOKEN}`, "Authorization=Token%20***"],
+      [`Authorization=Bearer%20${TOKEN}`, "Authorization=Bearer%20***"],
+    ]) {
+      assert.equal(await scrubbed(input), expected, input);
+    }
+  });
+
   test("prose about tokens is left alone", async () => {
     for (const message of [
       "Paperless did not accept this token.",
