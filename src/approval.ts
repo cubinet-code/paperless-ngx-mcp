@@ -17,10 +17,14 @@ import { z } from "zod";
 /** `ask`: a human approves critical actions in a prompt. `off`: `confirm: true` suffices. */
 export type ApprovalMode = "ask" | "off";
 
-/** Reads PAPERLESS_APPROVAL / --approval. Unset means `ask`; anything but `ask` or `off` is refused. */
+/**
+ * Reads PAPERLESS_APPROVAL / --approval, ignoring case and surrounding spaces.
+ * Unset or blank means `ask`; anything but `ask` or `off` is refused.
+ */
 export function parseApprovalMode(value: string | undefined): ApprovalMode {
-  if (value === undefined || value === "ask") return "ask";
-  if (value === "off") return "off";
+  const mode = value?.trim().toLowerCase();
+  if (!mode || mode === "ask") return "ask";
+  if (mode === "off") return "off";
   throw new Error(`PAPERLESS_APPROVAL / --approval must be "ask" or "off", not ${JSON.stringify(value)}.`);
 }
 

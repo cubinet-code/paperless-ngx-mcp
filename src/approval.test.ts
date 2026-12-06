@@ -417,8 +417,15 @@ describe("parseApprovalMode", () => {
     assert.equal(parseApprovalMode("off"), "off");
   });
 
+  test("case and surrounding spaces don't matter (Claude Desktop fields are free text); blank means unset", () => {
+    assert.equal(parseApprovalMode(" Off "), "off");
+    assert.equal(parseApprovalMode("ASK\n"), "ask");
+    assert.equal(parseApprovalMode("OFF"), "off");
+    assert.equal(parseApprovalMode("   "), "ask");
+  });
+
   test("anything else is a startup error naming the setting", () => {
-    for (const value of ["", "no", "OFF", "true"]) {
+    for (const value of ["no", "of f", "true", "0"]) {
       assert.throws(() => parseApprovalMode(value), /PAPERLESS_APPROVAL/, JSON.stringify(value));
     }
   });

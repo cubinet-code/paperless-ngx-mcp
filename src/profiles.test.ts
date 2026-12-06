@@ -41,8 +41,15 @@ describe("parseProfile", () => {
     for (const p of ["read", "organize", "full"] as const) assert.equal(parseProfile(p), p);
   });
 
+  test("case and surrounding spaces don't matter (Claude Desktop fields are free text); blank means unset", () => {
+    assert.equal(parseProfile(" Read "), "read");
+    assert.equal(parseProfile("ORGANIZE\n"), "organize");
+    assert.equal(parseProfile("FULL"), "full");
+    assert.equal(parseProfile("  "), "full");
+  });
+
   test("anything else is refused with the valid values listed", () => {
-    for (const bad of ["", "admin", "FULL", "Read"]) {
+    for (const bad of ["admin", "re ad", "write"]) {
       assert.throws(() => parseProfile(bad), /PAPERLESS_PROFILE \/ --profile.*"read", "organize" or "full"/);
     }
   });

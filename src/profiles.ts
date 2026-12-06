@@ -8,10 +8,14 @@ export type Profile = "read" | "organize" | "full";
 
 const RANK: Record<Profile, number> = { read: 0, organize: 1, full: 2 };
 
-/** Reads PAPERLESS_PROFILE / --profile. Unset means `full`; anything but the three names is refused. */
+/**
+ * Reads PAPERLESS_PROFILE / --profile, ignoring case and surrounding spaces.
+ * Unset or blank means `full`; anything but the three names is refused.
+ */
 export function parseProfile(value: string | undefined): Profile {
-  if (value === undefined || value === "full") return "full";
-  if (value === "read" || value === "organize") return value;
+  const profile = value?.trim().toLowerCase();
+  if (!profile || profile === "full") return "full";
+  if (profile === "read" || profile === "organize") return profile;
   throw new Error(`PAPERLESS_PROFILE / --profile must be "read", "organize" or "full", not ${JSON.stringify(value)}.`);
 }
 
