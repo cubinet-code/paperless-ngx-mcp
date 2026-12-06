@@ -17,7 +17,7 @@ import {
   type OutboundActionShape,
 } from "./utils/approvalSummary";
 import { CUSTOM_FIELD_QUERY_DESCRIPTION, CUSTOM_FIELD_VALUE_DESCRIPTION } from "./utils/descriptions";
-import { BULK_SELECTION_FILTER_KEYS } from "./utils/bulkFilters";
+import { BULK_SELECTION_FILTER_KEYS, ignoredFilterProblem } from "./utils/bulkFilters";
 import { arrayNotEmpty } from "./utils/empty";
 import {
   DEFAULT_FILE_INPUT_POLICY,
@@ -302,6 +302,10 @@ export function registerDocumentTools(
               "Paperless ignores keys it doesn't know, which would select every document. " +
               "Use document filter names such as correspondent__id, tags__id__all, document_type__id, title_content or query."
           );
+        }
+        for (const [key, value] of Object.entries(filters)) {
+          const problem = ignoredFilterProblem(key, value);
+          if (problem) throw new Error(problem);
         }
       } else if (!documents || documents.length === 0) {
         throw new Error("Pass `documents` (IDs), or `all: true` with `filters`.");

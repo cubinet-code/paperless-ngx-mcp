@@ -414,6 +414,53 @@ describe("edit_documents_bulk — selection by filter", () => {
     });
   }
 
+  const IGNORED: Array<[string, unknown, string]> = [
+    ["tags__id__all", "3,", "is not a list of ids"],
+    ["tags__id__all", ",3", "is not a list of ids"],
+    ["tags__id__in", "abc", "is not a list of ids"],
+    ["tags__id__none", "3,,4", "is not a list of ids"],
+    ["tags__id__all", "-1", "is not a list of ids"],
+    ["tags__id__all", "0", "is not a list of ids"],
+    ["tags__id__all", "3 4", "is not a list of ids"],
+    ["correspondent__id__none", "x", "is not a list of ids"],
+    ["owner__id__none", "1,", "is not a list of ids"],
+    ["custom_fields__id__all", "2,", "is not a list of ids"],
+    ["id__in", "1,2,", "is not a list of ids"],
+    ["is_tagged", "maybe", "is not true or false"],
+    ["is_in_inbox", "yes", "is not true or false"],
+    ["has_custom_fields", "2", "is not true or false"],
+    ["correspondent__isnull", "null", "is not true or false"],
+    ["archive_serial_number__isnull", "x", "is not true or false"],
+  ];
+  for (const [key, value, what] of IGNORED) {
+    test(`refuses ${key}=${JSON.stringify(value)}, which Paperless would ignore and so select every document`, async () => {
+      const { calls, previews, api } = bulkEditCapture();
+      const { server, tools } = createMockServer();
+      registerDocumentTools(server, api);
+      await assert.rejects(
+        () => tools.get("edit_documents_bulk")!.callback({ all: true, filters: { [key]: value }, method: "add_tag", tag: 1 }),
+        (err: Error) => {
+          assert.equal(err.message, `Filter '${key}' ${what}; Paperless would ignore it and change every document.`);
+          return true;
+        }
+      );
+      assert.equal(calls.length + previews.length, 0);
+    });
+  }
+
+  for (const [key, value] of [
+    ["tags__id__all", "3,4"], ["tags__id__in", 3], ["tags__id__none", "12"], ["id__in", "1,2,30"], ["custom_fields__id__in", "7"],
+    ["is_tagged", true], ["is_in_inbox", "false"], ["has_custom_fields", "1"], ["correspondent__isnull", "True"], ["correspondent__id", 12],
+  ] as const) {
+    test(`accepts ${key}=${JSON.stringify(value)}`, async () => {
+      const { calls, api } = bulkEditCapture();
+      const { server, tools } = createMockServer();
+      registerDocumentTools(server, api);
+      await tools.get("edit_documents_bulk")!.callback({ all: true, filters: { [key]: value }, method: "add_tag", tag: 1 });
+      assert.equal(calls.length, 1);
+    });
+  }
+
   for (const [label, args, message] of [
     ["all without filters", { all: true, method: "delete", confirm: true }, /non-empty `filters`/],
     ["all with empty filters", { all: true, filters: {}, method: "add_tag", tag: 1 }, /non-empty `filters`/],

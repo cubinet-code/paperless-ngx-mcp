@@ -60,7 +60,7 @@ const STORED = {
   password: "**********",
 };
 const NEEDS_PASSWORD =
-  "Changing the mail server or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
+  "Changing the mail server, port, security or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
 const UNENCRYPTED = "Unencrypted IMAP is only allowed to localhost or a private IP address; use SSL or STARTTLS.";
 
 /** Registers the mail tools over a fake Paperless holding STORED; records writes and gate questions. */
@@ -139,6 +139,13 @@ describe("mail credentials can't be redirected", () => {
       );
       assert.deepEqual(calls.filter((c) => c.method === "POST"), []);
     }
+  });
+
+  test("update_mail_account: an empty password isn't a password change, so no prompt claims one", async () => {
+    const { call, asked, writes } = setup();
+    await call("update_mail_account", { id: 3, username: "me@example.com", password: "" });
+    assert.equal(asked(), 0);
+    assert.equal(writes().length, 1);
   });
 
   test("test_mail_account with an id, the stored login and the masked password tests the saved account", async () => {
@@ -231,5 +238,37 @@ describe("unencrypted IMAP only to local or private hosts", () => {
       return true;
     });
     assert.deepEqual(calls, []);
+  });
+
+  test("a newly typed password never goes unencrypted to a public host, stored security or new", async () => {
+    // update: stored account is unencrypted on a public host, only the password changes.
+    let t = setup({ ...STORED, imap_security: 1, imap_server: "imap.example.com" });
+    await assert.rejects(() => t.call("update_mail_account", { id: 3, password: "typed" }), (err: Error) => {
+      assert.equal(err.message, UNENCRYPTED);
+      return true;
+    });
+    assert.deepEqual(t.writes(), []);
+    assert.equal(t.asked(), 0);
+
+    // update: the masked password is no new password, so a rename of that account is left alone.
+    t = setup({ ...STORED, imap_security: 1, imap_server: "imap.example.com" });
+    await t.call("update_mail_account", { id: 3, name: "Renamed", password: "**********" });
+    assert.equal(t.writes().length, 1);
+
+    // test_mail_account with an id, security omitted (taken from the stored account).
+    t = setup({ ...STORED, imap_security: 1, imap_server: "imap.example.com" });
+    await assert.rejects(
+      () => t.call("test_mail_account", { id: 3, name: "x", imap_server: "imap.example.com", imap_port: 993, username: "me@example.com", password: "typed" }),
+      (err: Error) => {
+        assert.equal(err.message, UNENCRYPTED);
+        return true;
+      }
+    );
+    assert.deepEqual(t.writes(), []);
+
+    // A private host is fine.
+    t = setup({ ...STORED, imap_security: 1, imap_server: "10.0.0.2" });
+    await t.call("update_mail_account", { id: 3, password: "typed" });
+    assert.equal(t.writes().length, 1);
   });
 });

@@ -70,7 +70,7 @@ interface MailAccountTarget {
 }
 
 const NEEDS_PASSWORD =
-  "Changing the mail server or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
+  "Changing the mail server, port, security or username needs the account's password in the same call, so a stored password can't be sent to a different server.";
 const UNENCRYPTED_REFUSED = "Unencrypted IMAP is only allowed to localhost or a private IP address; use SSL or STARTTLS.";
 
 /** What a prompt about a mail account shows: where Paperless logs in, and as whom. Never the password. */
@@ -171,14 +171,15 @@ export function registerMailTools(
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...data } = args;
       // Where Paperless logs in and as whom: changing any of it asks first.
-      const newPassword = data.password !== undefined && !isMaskedPassword(data.password);
+      const newPassword = isRealPassword(data.password);
       const loginTouched =
         data.imap_server !== undefined || data.imap_port !== undefined || data.imap_security !== undefined || data.username !== undefined;
       if (newPassword || loginTouched) {
         const stored = await api.request<MailAccountTarget & { name?: string }>(`/mail_accounts/${id}/`);
         // Refusals come before the prompt: a stored password never goes to a changed login unasked-for.
         if (redirectsLogin(data, stored) && !isRealPassword(data.password)) throw new Error(NEEDS_PASSWORD);
-        if (data.imap_security !== undefined || data.imap_server !== undefined) {
+        // Also for a newly typed password: it must never go over plaintext to a public host.
+        if (newPassword || data.imap_security !== undefined || data.imap_server !== undefined) {
           refuseUnencryptedPublicHost(data.imap_security ?? stored.imap_security, data.imap_server ?? stored.imap_server);
         }
         if (newPassword || redirectsLogin(data, stored)) {
@@ -236,6 +237,9 @@ export function registerMailTools(
       if (args.id !== undefined) {
         const stored = await api.request<MailAccountTarget>(`/mail_accounts/${args.id}/`);
         if (redirectsLogin(args, stored) && !isRealPassword(args.password)) throw new Error(NEEDS_PASSWORD);
+        if (isRealPassword(args.password)) {
+          refuseUnencryptedPublicHost(args.imap_security ?? stored.imap_security, args.imap_server);
+        }
       }
       const response = await api.request("/mail_accounts/test/", {
         method: "POST",

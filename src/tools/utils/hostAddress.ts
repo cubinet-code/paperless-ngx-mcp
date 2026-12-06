@@ -41,7 +41,7 @@ function parseIPv6(text: string): number[] | undefined {
  * Only literals are parsed (no DNS), so any other hostname is "no": it could resolve anywhere.
  */
 export function isLocalOrPrivateHost(host: string): boolean {
-  const name = host.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+  const name = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
   if (name === "localhost") return true;
   const v4 = parseIPv4(name);
   if (v4) return isPrivateIPv4(v4);
