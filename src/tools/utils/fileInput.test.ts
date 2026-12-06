@@ -112,6 +112,51 @@ describe("readFileInput", () => {
     );
   });
 
+  test("a file with other hard links is refused", async () => {
+    const hard = path.join(root, "hard.pdf");
+    await fs.link(outside, hard);
+    await assert.rejects(
+      () => readFileInput(hard, { mode: "local", fileRoot: root }),
+      /has other hard links; copy it into the folder instead/
+    );
+  });
+
+  /** Makes realpath of `target` answer for real once, then `later` (a swap after the check). */
+  const swapAfterFirstResolve = (t: { mock: { method: Function } }, target: string, later: string) => {
+    const realpath = fs.realpath;
+    let seen = 0;
+    t.mock.method(fs, "realpath", (p: string, ...rest: unknown[]) =>
+      p === target && seen++ > 0 ? Promise.resolve(later) : (realpath as Function)(p, ...rest)
+    );
+  };
+
+  test("a file swapped after the check for another one inside the folder is refused", async (t) => {
+    const inside = path.join(root, "sub", "inside.pdf");
+    const other = path.join(root, "sub", "other.pdf");
+    await fs.writeFile(other, "other");
+    swapAfterFirstResolve(t, inside, other);
+    await assert.rejects(() => readFileInput(inside, { mode: "local", fileRoot: root }), /changed while/);
+  });
+
+  test("a path that resolves outside the folder after the check is refused", async (t) => {
+    const inside = path.join(root, "sub", "inside.pdf");
+    swapAfterFirstResolve(t, inside, outside);
+    await assert.rejects(() => readFileInput(inside, { mode: "local", fileRoot: root }), /outside the allowed folder/);
+  });
+
+  test("an absolute path made only of base64 characters is a path, not content", async () => {
+    // 12 characters, all base64: before, this was decoded into garbage bytes.
+    for (const p of ["/abc/def/ghi", "/Users/abcde"]) {
+      await assert.rejects(() => readFileInput(p, { mode: "local" }), /PAPERLESS_FILE_ROOT/, p);
+      await assert.rejects(() => readFileInput(p, { mode: "http" }), /not accepted over HTTP/, p);
+    }
+  });
+
+  test("a drive-letter path is a path", async () => {
+    await assert.rejects(() => readFileInput("C:\\Users\\x\\a.pdf", { mode: "http" }), /not accepted over HTTP/);
+    await assert.rejects(() => readFileInput("D:/scans/a.pdf", { mode: "http" }), /not accepted over HTTP/);
+  });
+
   test("garbage that is neither base64 nor an absolute path is refused", async () => {
     await assert.rejects(() => readFileInput("not base64!", { mode: "local", fileRoot: root }), /base64/);
   });

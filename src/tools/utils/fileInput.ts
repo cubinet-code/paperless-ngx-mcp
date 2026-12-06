@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -29,6 +30,15 @@ function isLikelyBase64(value: string): boolean {
   return value.length > 0 && value.length % 4 === 0 && BASE64_REGEX.test(value);
 }
 
+/**
+ * A string that starts like an absolute path ("/", or a drive letter such as
+ * "C:\") is a path, even if it is also valid base64; "/9j/" is the one
+ * exception, since every base64 JPEG starts with it.
+ */
+function looksLikePath(value: string): boolean {
+  return (value.startsWith("/") && !value.startsWith("/9j/")) || /^[A-Za-z]:[\\/]/.test(value);
+}
+
 export const FILE_INPUT_DESCRIPTION =
   "The file as base64-encoded content (works everywhere). Alternatively, only when this server runs locally over stdio and its operator has set " +
   FILE_ROOT_SETTING +
@@ -45,9 +55,8 @@ export async function readFileInput(
   file: string,
   policy: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY
 ): Promise<Buffer> {
-  // Base64 first: JPEG content starts with "/9j/", which is also an absolute path.
-  if (isLikelyBase64(file)) return Buffer.from(file, "base64");
-  if (!path.isAbsolute(file)) {
+  if (!looksLikePath(file) && isLikelyBase64(file)) return Buffer.from(file, "base64");
+  if (!looksLikePath(file) && !path.isAbsolute(file)) {
     throw new Error("Invalid input: provide the file as base64-encoded content.");
   }
   if (policy.mode === "http") {
@@ -86,17 +95,38 @@ async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer>
 
   // Open once with O_NOFOLLOW (the final component can't be swapped for a
   // link after the check) and O_NONBLOCK (a FIFO can't hang the open), then
-  // check and read through the same handle.
+  // check and read through the same handle. Both flags are undefined (0) on
+  // Windows; the re-check below covers it there too.
+  const couldNotRead = (err: unknown) => {
+    const reason = err instanceof Error ? err.message : String(err);
+    return new Error(`Could not read '${file}' (${reason}).`);
+  };
   const handle = await fs
     .open(realFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
     .catch((err: unknown) => {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(`Could not read '${file}' (${reason}).`);
+      throw couldNotRead(err);
     });
   try {
-    const stat = await handle.stat();
+    const stat = await handle.stat({ bigint: true });
     if (!stat.isFile()) throw new Error(`'${file}' is not a regular file.`);
-    if (stat.size > MAX_FILE_BYTES) {
+    // A hard link in the folder can name a file that lives anywhere.
+    if (stat.nlink > 1n) throw new Error(`'${file}' has other hard links; copy it into the folder instead.`);
+    // A directory on the way could have been swapped for a link between the
+    // check and the open. Resolve again: the path must still lead inside the
+    // folder, to the very file that was opened.
+    let again: string;
+    let current: BigIntStats;
+    try {
+      again = await fs.realpath(realFile);
+      current = await fs.stat(again, { bigint: true });
+    } catch (err) {
+      throw couldNotRead(err);
+    }
+    if (!isInside(realRoot, again)) throw outside();
+    if (current.dev !== stat.dev || current.ino !== stat.ino) {
+      throw new Error(`'${file}' changed while it was being opened. Try again.`);
+    }
+    if (stat.size > BigInt(MAX_FILE_BYTES)) {
       throw new Error(
         `'${file}' is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MiB, the most this server reads from disk.`
       );

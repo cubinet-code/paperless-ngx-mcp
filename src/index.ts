@@ -21,6 +21,7 @@ const {
     allowedHosts,
     allowedOrigins,
     insecureNoAuth,
+    allowInsecureHttp,
     publicUrl,
     fileRoot,
     approval,
@@ -38,6 +39,7 @@ const {
     allowedHosts: { type: "string" },
     allowedOrigins: { type: "string" },
     insecureNoAuth: { type: "boolean", default: false },
+    allowInsecureHttp: { type: "boolean", default: false },
     publicUrl: { type: "string", default: "" },
     fileRoot: { type: "string" },
     approval: { type: "string" },
@@ -53,6 +55,8 @@ const {
 const STDIO_MAX_MESSAGE_BYTES = 160 * 1024 * 1024;
 const LOOPBACK_NAMES = ["localhost", "127.0.0.1", "[::1]"];
 const LOOPBACK_BINDS = new Set(["localhost", "127.0.0.1", "::1"]);
+/** Hosts a cleartext Paperless URL may name without opting in (URL hostnames keep IPv6 brackets). */
+const LOOPBACK_URL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 const fail = (...lines: string[]): never => {
   for (const line of lines) console.error(line);
@@ -87,9 +91,27 @@ try {
 
 if (!resolvedBaseUrl) {
   fail(
-    "Usage: paperless-ngx-mcp --baseUrl <url> [--http] [--port <port>] [--host <address>] [--fileRoot <dir>] [--profile read|organize|full]",
+    "Usage: paperless-ngx-mcp --baseUrl <url> [--http] [--port <port>] [--host <address>] [--fileRoot <dir>] [--profile read|organize|full] [--allowInsecureHttp]",
     "Set PAPERLESS_URL, and for stdio mode PAPERLESS_API_KEY, in the environment."
   );
+}
+
+// Every Paperless call carries a token, so a cleartext URL is only for the
+// local machine, or a private link the operator vouches for.
+const insecureHttpAllowed =
+  allowInsecureHttp || (process.env.PAPERLESS_ALLOW_INSECURE_HTTP ?? "").toLowerCase() === "true";
+if (!insecureHttpAllowed) {
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(resolvedBaseUrl!);
+  } catch {
+    // Not a URL: the first Paperless call reports it.
+  }
+  if (parsed?.protocol === "http:" && !LOOPBACK_URL_HOSTS.has(parsed.hostname)) {
+    fail(
+      "PAPERLESS_URL uses http://, so your Paperless token would travel unencrypted. Use https://, or if this is a trusted private link (e.g. a Kubernetes service), set PAPERLESS_ALLOW_INSECURE_HTTP=true."
+    );
+  }
 }
 
 if (maxSessions || sessionIdleMinutes || process.env.PAPERLESS_MAX_SESSIONS || process.env.PAPERLESS_SESSION_IDLE_MINUTES) {
