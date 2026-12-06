@@ -12,14 +12,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for [Paperle
 ## Why this one?
 
 - **Complete, and it stays that way.** A CI test checks every endpoint in Paperless's `/api/schema/` against the tools here and fails when upstream adds one that is neither wrapped nor deliberately skipped.
-- **Tested against real Paperless.** The end-to-end suite runs the tools against a live Paperless-ngx 3.2.1 container, not mocks.
+- **Tested against real Paperless.** The end-to-end suite runs the tools against a live Paperless-ngx 3.5.1 container, not mocks.
 - **Asks before it breaks things.** Every `delete_*` tool, `empty_trash`, `merge_documents_as_versions` and bulk `delete` require `confirm: true`; bulk edits across "all matching documents" refuse filters Paperless would silently ignore; and the [`triage_inbox`](#triage_inbox) prompt proposes changes and waits for your go-ahead before writing anything.
 - **Easy to allowlist.** Verb-first tool names (`list_*`, `get_*`, `delete_*`, …) group into [one permission wildcard each](#tool-naming-convention-for-permission-allowlists).
 - **Install it your way:** `npx`, a Docker image, a one-click Claude Desktop extension, or the official MCP Registry.
 
 ## Compatibility
 
-Targets **Paperless-ngx 3.2** (tested against 3.2.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.1.1` for Paperless 2.x. The package major version tracks the Paperless-ngx major it targets; there are no `1.x` or `2.x` releases.
+Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.1.1` for Paperless 2.x. The package major version tracks the Paperless-ngx major it targets; there are no `1.x` or `2.x` releases.
 
 ## Quick Start
 
@@ -213,8 +213,9 @@ Perform bulk operations on multiple documents.
 
 Parameters:
 - Selection: `documents` (array of IDs), **or** `all: true` + `filters` with optional `excluded_documents`. `filters` takes Paperless document filter names such as `correspondent__id`, `tags__id__all`, `document_type__id`, `title_content` or `query` — not `list_documents`' tool arguments. Keys Paperless doesn't know are refused (it would otherwise ignore them and select every document), a preview query catches invalid values, and the result reports `matched_documents`. `all: true` isn't supported for `merge`, `split`, `delete_pages`, `edit_pdf` or `remove_password`.
-- `method`: one of `set_correspondent`, `set_document_type`, `set_storage_path`, `add_tag`, `remove_tag`, `modify_tags`, `modify_custom_fields`, `delete`, `reprocess`, `set_permissions`, `merge`, `split`, `rotate`, `delete_pages`, `edit_pdf`, `remove_password`
-- Method-specific parameters: `correspondent`, `document_type`, `storage_path`, `tag`, `add_tags`, `remove_tags`, `add_custom_fields`, `remove_custom_fields`, `set_permissions`, `owner`, `merge`, `metadata_document_id`, `delete_originals`, `pages`, `degrees`, `operations`, `update_document`, `include_metadata`, `password`, `delete_original`, `remote_ocr`
+- `method`: one of `set_correspondent`, `set_document_type`, `set_storage_path`, `add_tag`, `remove_tag`, `modify_tags`, `modify_custom_fields`, `delete`, `reprocess`, `set_permissions`, `merge`, `split`, `rotate`, `delete_pages`, `edit_pdf`, `remove_password`, `run_workflow`
+- Method-specific parameters: `correspondent`, `document_type`, `storage_path`, `tag`, `add_tags`, `remove_tags`, `add_custom_fields`, `remove_custom_fields`, `set_permissions`, `owner`, `merge`, `metadata_document_id`, `delete_originals`, `pages`, `degrees`, `operations`, `update_document`, `include_metadata`, `password`, `delete_original`, `remote_ocr`, `workflow`, `filter_documents`
+- Paperless runs every bulk operation as a background task. The tool waits for it (up to 60 s) and returns its `task_id` and `status`; a failed task comes back as an error. A task still running after that returns with a note; follow it with `list_tasks({ task_id })`.
 
 ```typescript
 // Add a tag to multiple documents
@@ -244,6 +245,9 @@ edit_documents_bulk({ all: true, filters: { correspondent__id: 12 }, method: "se
 
 // Unlock a password-protected PDF, keeping the result as a new version
 edit_documents_bulk({ documents: [55], method: "remove_password", password: "…", update_document: true })
+
+// Run a workflow that has a manual trigger (type 5); its trigger filters still apply
+edit_documents_bulk({ documents: [60, 61], method: "run_workflow", workflow: 7 })
 ```
 
 Paperless answers `remove_password` with `OK` even when it skips a document (its latest version isn't encrypted) or the password is wrong, so check the document's `versions` afterwards.
@@ -372,7 +376,7 @@ npm run test:e2e       # run the e2e suite against it
 npm run test:e2e:down  # tear down and remove volumes
 ```
 
-Runs against `ghcr.io/paperless-ngx/paperless-ngx:3.2.1`.
+Runs against `ghcr.io/paperless-ngx/paperless-ngx:3.5.1`.
 
 Built with:
 - [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) — MCP server SDK

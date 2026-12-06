@@ -774,3 +774,71 @@ describe("update_document — title vs file name", () => {
   });
 });
 
+
+describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
+  function queuedApi(taskStatus: string, resultData: unknown = null) {
+    const polled: string[] = [];
+    const api = createMockApi({
+      bulkEditDocuments: async () => ({ result: "OK", task_id: "task-1" }),
+      request: async (path: string) => {
+        polled.push(path);
+        return {
+          count: 1,
+          next: null,
+          previous: null,
+          results: [{ task_id: "task-1", status: taskStatus, result_data: resultData }],
+        };
+      },
+    });
+    return { api, polled };
+  }
+
+  test("waits for the queued task and reports its outcome", async () => {
+    const { api, polled } = queuedApi("success", { operation: "set_correspondent", document_count: 2 });
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api);
+
+    const result = await tools.get("edit_documents_bulk")!.callback({
+      documents: [1, 2],
+      method: "set_correspondent",
+      correspondent: 3,
+    });
+
+    assert.deepEqual(polled, ["/tasks/?task_id=task-1"]);
+    assert.deepEqual(getTextContent(result), { result: "OK", task_id: "task-1", status: "success" });
+  });
+
+  test("a failed task is an error, not a silent OK", async () => {
+    const { api } = queuedApi("failure", "Document 2 is locked");
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api);
+
+    await assert.rejects(
+      () =>
+        tools.get("edit_documents_bulk")!.callback({
+          documents: [1, 2],
+          method: "set_correspondent",
+          correspondent: 3,
+        }),
+      /failure.*Document 2 is locked/
+    );
+  });
+
+  test("run_workflow forwards workflow and filter_documents", async () => {
+    const { calls, api } = bulkEditCapture();
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api);
+
+    await tools.get("edit_documents_bulk")!.callback(
+      getZodSchemaShape(tools.get("edit_documents_bulk")!.schema).parse({
+        documents: [4],
+        method: "run_workflow",
+        workflow: 9,
+        filter_documents: false,
+      })
+    );
+
+    assert.equal(calls[0].method, "run_workflow");
+    assert.deepEqual(calls[0].parameters, { workflow: 9, filter_documents: false });
+  });
+});

@@ -8,8 +8,16 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 - **The legacy SSE transport is gone.** `GET /sse` and `POST /messages` are no longer served in `--http` mode. SSE was deprecated in the 2025-03-26 MCP specification and the MCP SDK v2 no longer ships it. Point clients at Streamable HTTP on `POST /mcp`; every current MCP client supports it.
 
+### Added
+
+- **Paperless-ngx 3.5 support:** manual workflows. `edit_documents_bulk` gains method `run_workflow` (`workflow`, `filter_documents`), workflow triggers accept type 5 (manual), and `list_workflows` filters by `trigger_type` and `enabled`.
+- **`list_tasks` `task_id`:** look up one task, such as the one a bulk tool returned.
+
 ### Changed
 
+- **Targets Paperless-ngx 3.5** (tested against 3.5.1). Older 3.x releases are not supported.
+- **Bulk tools wait for Paperless to finish.** Paperless 3.5 queues every document bulk operation and answers before anything has changed. `edit_documents_bulk` and `merge_documents_as_versions` now wait for the queued task (up to 60 s) and return its `task_id` and `status`; a failed task is an error instead of an "OK". Before this, a follow-up call could see the old state, e.g. an `all: true` reassignment right after a `set_correspondent` matched no documents.
+- **Descriptions follow Paperless 3.5:** relative dates in custom-field queries (`["Expiry", "range", ["today", "in 30 days"]]`), mail passwords masked as a constant 10 asterisks, `barcodes` in `get_document_metadata` and the `barcodes:` search field.
 - **Moved to MCP TypeScript SDK v2** (`@modelcontextprotocol/server`, `/node`, `/express`), replacing `@modelcontextprotocol/sdk` v1, whose support ends in early 2027. Tool names, descriptions and input schemas are unchanged; schemas are now published as JSON Schema 2020-12 instead of draft-07. In stdio mode the server also accepts clients that speak the 2026-07-28 protocol revision.
 
 ## [3.2.1] — 2026-10-01

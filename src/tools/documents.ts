@@ -10,7 +10,7 @@ import { arrayNotEmpty } from "./utils/empty";
 import { FILE_INPUT_DESCRIPTION, readFileInput } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { validateCustomFields } from "./utils/monetary";
-import { isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
+import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
 import {
   parseFilenameFromContentDisposition,
   requireConfirm,
@@ -61,7 +61,7 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "edit_documents_bulk",
     {
-      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine.",
+      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password, run_workflow. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine. Method run_workflow runs a workflow that has a manual trigger (type 5) on the selected documents (needs `workflow`; `filter_documents` defaults to true); its actions can email or call webhooks, and they run in a further background task, so their effects can appear a few seconds after this call returns. Paperless runs every bulk operation as a background task: this tool waits for it (up to 60 s) and reports its status, and a failed task is returned as an error.",
       inputSchema: z.object({
         documents: z
           .array(z.number())
@@ -96,6 +96,7 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
           "delete_pages",
           "edit_pdf",
           "remove_password",
+          "run_workflow",
         ]),
         correspondent: z.number().optional(),
         document_type: z.number().optional(),
@@ -170,6 +171,14 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
           .boolean()
           .optional()
           .describe("reprocess: OCR with the remote OCR engine configured in Paperless instead of the local one (default false)"),
+        workflow: z
+          .number()
+          .optional()
+          .describe("run_workflow: ID of an enabled workflow that has a manual trigger (type 5)"),
+        filter_documents: z
+          .boolean()
+          .optional()
+          .describe("run_workflow: apply the workflow's trigger filters and skip documents that don't match (default true); false runs its actions on every selected document"),
         metadata_document_id: z.number().optional(),
         delete_originals: z.boolean().optional(),
         pages: z.string().optional(),
@@ -235,15 +244,18 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
       }
 
       if (!all) {
-        const response = await api.bulkEditDocuments(documents!, method, apiParameters);
+        const outcome = await awaitBulkTask(
+          api,
+          await api.bulkEditDocuments(documents!, method, apiParameters)
+        );
         return {
           content: [
             {
               type: "text",
               text: JSON.stringify(
                 method === "remove_password"
-                  ? { result: response.result, note: REMOVE_PASSWORD_NOTE }
-                  : { result: response.result }
+                  ? { ...outcome, note: [outcome.note, REMOVE_PASSWORD_NOTE].filter(Boolean).join(" ") }
+                  : outcome
               ),
             },
           ],
@@ -265,15 +277,18 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
           ],
         };
       }
-      const response = await api.bulkEditDocuments([], method, apiParameters, {
-        filters: filters!,
-        excluded_documents,
-      });
+      const outcome = await awaitBulkTask(
+        api,
+        await api.bulkEditDocuments([], method, apiParameters, {
+          filters: filters!,
+          excluded_documents,
+        })
+      );
       return {
         content: [
           {
             type: "text",
-            text: JSON.stringify({ result: response.result, matched_documents: preview.count }),
+            text: JSON.stringify({ ...outcome, matched_documents: preview.count }),
           },
         ],
       };
@@ -483,7 +498,7 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "search_documents",
     {
-      description: "Ranked full-text search through Paperless's search index (content, title and metadata). mode 'query' (default) takes advanced syntax — AND/OR/NOT, \"quoted phrases\", field:value, wildcards*; 'text' takes plain words with no syntax; 'title' searches titles only. The index is updated in the background and can lag behind or miss documents: if you expect matches but get none, use list_documents with `search`, which scans the database directly. For filtering by tag, correspondent, type or date use list_documents. Content is excluded from results; use get_document_content.",
+      description: "Ranked full-text search through Paperless's search index (content, title and metadata). mode 'query' (default) takes advanced syntax — AND/OR/NOT, \"quoted phrases\", field:value (e.g. barcodes:<value> for barcode contents, when Paperless is set to store them), wildcards*; 'text' takes plain words with no syntax; 'title' searches titles only. The index is updated in the background and can lag behind or miss documents: if you expect matches but get none, use list_documents with `search`, which scans the database directly. For filtering by tag, correspondent, type or date use list_documents. Content is excluded from results; use get_document_content.",
       inputSchema: z.object({
         query: z.string(),
         mode: z

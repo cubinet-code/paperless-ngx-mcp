@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHarness, type E2EHarness } from "./harness";
 import { seed } from "./setup/seed";
-import { eventually, uploadDocument } from "./setup/document";
+import { buildMinimalPdf, eventually, seedDocument, uploadDocument } from "./setup/document";
 
 const BASE_URL = process.env.PAPERLESS_E2E_URL ?? "http://localhost:8001";
 const ENCRYPTED_FIXTURE = path.resolve("tests/e2e/fixtures/encrypted-e2e-pass.pdf");
@@ -201,5 +201,48 @@ describe("workflows (e2e)", () => {
 
     const metadata = await harness.callTool<{ original_filename: string }>("get_document_metadata", { id: docId });
     assert.match(metadata.original_filename, /_unprotected\.pdf$/);
+  });
+
+  test("a manual workflow runs only through run_workflow, honouring its filters", async () => {
+    const prefix = `e2e-manual-wf-${Date.now()}`;
+    const workflow = await harness.callTool<Workflow>("create_workflow", {
+      name: prefix,
+      triggers: [{ type: 5, filter_filename: `${prefix}-match*` }],
+      actions: [{ type: 1, assign_title: `${prefix}-ran` }],
+    });
+    workflowIds.push(workflow.id);
+    assert.equal(workflow.triggers[0].type, 5);
+
+    const manual = await harness.callTool<{ results: Array<{ id: number }> }>("list_workflows", {
+      trigger_type: 5,
+      page_size: 100,
+    });
+    assert.ok(manual.results.some((w) => w.id === workflow.id), "trigger_type filter must find it");
+
+    const [match, { id: other }] = await Promise.all([
+      uploadDocument(token, buildMinimalPdf(`${prefix}-a`), `${prefix}-match.pdf`),
+      seedDocument(token, `${prefix}-other`),
+    ]);
+
+    const outcome = await harness.callTool<{ result: string; status: string }>("edit_documents_bulk", {
+      documents: [match, other],
+      method: "run_workflow",
+      workflow: workflow.id,
+    });
+    assert.equal(outcome.status, "success");
+
+    const title = (id: number) =>
+      harness.callTool<{ title: string }>("get_document", { id }).then((d) => d.title);
+    // The workflow itself runs in a second background task.
+    assert.equal(await eventually(async () => ((await title(match)) === `${prefix}-ran` ? true : undefined)), true);
+    assert.notEqual(await title(other), `${prefix}-ran`, "filter_documents defaults to true: a non-matching document is skipped");
+
+    await harness.callTool("edit_documents_bulk", {
+      documents: [other],
+      method: "run_workflow",
+      workflow: workflow.id,
+      filter_documents: false,
+    });
+    assert.equal(await eventually(async () => ((await title(other)) === `${prefix}-ran` ? true : undefined)), true);
   });
 });

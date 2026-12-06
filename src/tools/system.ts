@@ -124,7 +124,7 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "get_document_metadata",
     {
-      description: "Get file metadata for a document including checksums, file sizes, and archival information.",
+      description: "Get file metadata for a document including checksums, file sizes, archival information and the barcodes found in it (`barcodes`; filled only when Paperless is set to store barcode values).",
       inputSchema: z.object({ id: z.number().describe("The document ID") }),
       annotations: Annotations.READ,
     },
@@ -327,6 +327,7 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     {
       description: "List background tasks with their status, type, trigger source and results. Useful for monitoring document consumption and other async operations. Use the filters to narrow the list; `limit` sets how many are returned. For only pending/running tasks use list_active_tasks; for totals use get_task_status_counts or get_task_summary.",
       inputSchema: z.object({
+        task_id: z.string().optional().describe("One task by its UUID, e.g. the task_id a bulk tool returned"),
         status: z.enum(["pending", "started", "success", "failure", "revoked"]).optional().describe("Filter by task state"),
         task_type: z.enum(["consume_file", "train_classifier", "sanity_check", "index_optimize", "mail_fetch", "llm_index", "empty_trash", "check_workflows", "bulk_update", "reprocess_document", "build_share_link", "bulk_delete", "apply_ai_suggestions"]).optional().describe("Filter by task type"),
         trigger_source: z.enum(["scheduled", "web_ui", "api_upload", "folder_consume", "email_consume", "system", "manual"]).optional().describe("Filter by what triggered the task"),

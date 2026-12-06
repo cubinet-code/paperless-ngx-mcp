@@ -5,7 +5,7 @@ import { Annotations } from "./utils/annotations";
 import { FILE_INPUT_DESCRIPTION, readFileInput } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { deletedResponse, requireConfirm } from "./utils/responses";
-import { isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
+import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
 
 export function registerDocumentVersionTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
@@ -105,7 +105,7 @@ export function registerDocumentVersionTools(server: McpServer, api: PaperlessAP
   server.registerTool(
     "merge_documents_as_versions",
     {
-      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Runs asynchronously.",
+      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Paperless runs it as a background task; the tool waits for it (up to 60 s) and reports its status.",
       inputSchema: z.object({
         root_document_id: z.number().describe("The document that keeps existing and receives the versions"),
         merge_documents: z.array(z.number()).min(1).describe("Documents to turn into versions of the root"),
@@ -120,16 +120,20 @@ export function registerDocumentVersionTools(server: McpServer, api: PaperlessAP
       const documents = [
         ...new Set([args.root_document_id, ...args.merge_documents]),
       ];
-      const response = await api.request("/documents/merge_as_versions/", {
-        method: "POST",
-        body: JSON.stringify({
-          root_document_id: args.root_document_id,
-          documents,
-          version_label: args.version_label,
-        }),
-      });
+      const response = await api.request<{ result: string; task_id?: string }>(
+        "/documents/merge_as_versions/",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            root_document_id: args.root_document_id,
+            documents,
+            version_label: args.version_label,
+          }),
+        }
+      );
+      const outcome = await awaitBulkTask(api, response);
       return {
-        content: [{ type: "text", text: JSON.stringify(response) }],
+        content: [{ type: "text", text: JSON.stringify(outcome) }],
       };
     })
   );

@@ -167,9 +167,11 @@ describe("trigger filter descriptions say which trigger types use them", () => {
       assert.match(doc(f), /type 1/i, f);
     }
     for (const f of ["filter_has_tags", "filter_has_any_correspondents", "filter_custom_field_query", "matching_algorithm"]) {
-      assert.match(doc(f), /types 2.4/i, f);
+      assert.match(doc(f), /types 2.5/i, f);
+      assert.match(doc(f), /manual/i, f);
     }
     assert.match(doc("filter_filename"), /every trigger type/i);
+    assert.match(String(shape.type.description), /5=manual/);
   });
 });
 

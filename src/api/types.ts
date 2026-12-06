@@ -178,6 +178,8 @@ export interface GetSavedViewsResponse
 
 export interface BulkEditDocumentsResult {
   result: string;
+  /** Paperless 3.5+: the queued bulk task; the change happens when it runs. */
+  task_id?: string;
 }
 
 export interface BulkEditPdfOperation {
@@ -204,6 +206,10 @@ export interface BulkEditParameters {
   pages?: string;
   metadata_document_id?: number;
   delete_originals?: boolean;
+
+  // run_workflow (Paperless 3.5+): a workflow with a manual trigger (type 5).
+  workflow?: number;
+  filter_documents?: boolean;
 
   // set_permissions, owner, merge are siblings at parameters root, not nested.
   set_permissions?: {

@@ -15,7 +15,7 @@ const mailAccountFields = {
   username: z.string().max(256),
   password: z
     .string()
-    .describe("IMAP password or OAuth token. Write-only: Paperless returns it masked as all asterisks (at least 10, one per character), and sending any all-asterisks value back leaves the stored password unchanged."),
+    .describe("IMAP password or OAuth token. Write-only: Paperless returns it masked as \"**********\" (always 10 asterisks), and sending any all-asterisks value back leaves the stored password unchanged."),
   character_set: z.string().max(256).optional().describe("e.g. UTF-8 (default) or US-ASCII"),
   is_token: z.boolean().optional().describe("true when `password` is an OAuth/app token"),
   account_type: z.number().int().min(1).max(3).optional().describe("1=IMAP, 2=Gmail OAuth, 3=Outlook OAuth"),

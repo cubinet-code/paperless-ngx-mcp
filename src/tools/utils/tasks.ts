@@ -44,3 +44,45 @@ export async function pollConsumeTask(
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
 }
+
+/**
+ * How long a bulk tool waits for Paperless to run its queued task. Most bulk
+ * operations finish in well under a second; this only bounds the slow ones.
+ */
+export const BULK_TASK_WAIT_MS = 60_000;
+
+export interface BulkTaskOutcome {
+  result: string;
+  task_id?: string;
+  status?: string;
+  note?: string;
+}
+
+/**
+ * Paperless 3.5+ queues every document bulk operation and answers
+ * `{result: "OK", task_id}` before anything has changed. Waits for that task so
+ * the caller sees the outcome: a failed task becomes an error rather than an
+ * "OK", and a task still running after `timeoutMs` is reported with its id.
+ * A response without `task_id` is passed through unchanged.
+ */
+export async function awaitBulkTask(
+  api: PaperlessAPI,
+  response: { result: string; task_id?: string },
+  timeoutMs: number = BULK_TASK_WAIT_MS
+): Promise<BulkTaskOutcome> {
+  if (!response.task_id) return { result: response.result };
+  const task = await pollConsumeTask(api, response.task_id, timeoutMs);
+  if (task && (task.status === "failure" || task.status === "revoked")) {
+    const detail = task.result_data == null ? "" : `: ${typeof task.result_data === "string" ? task.result_data : JSON.stringify(task.result_data)}`;
+    throw new Error(`Paperless bulk task ${response.task_id} ended with ${task.status}${detail}`);
+  }
+  if (task && isTerminalTaskStatus(task.status)) {
+    return { result: response.result, task_id: response.task_id, status: task.status };
+  }
+  return {
+    result: response.result,
+    task_id: response.task_id,
+    status: task?.status ?? "pending",
+    note: `Still running after ${Math.round(timeoutMs / 1000)} s. Check it with list_tasks task_id="${response.task_id}".`,
+  };
+}

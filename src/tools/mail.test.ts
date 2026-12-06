@@ -28,9 +28,10 @@ describe("mail tools", () => {
     });
   }
 
-  test("password descriptions don't promise a fixed 10-asterisk mask", () => {
-    // Paperless masks with max(10, len(password)) asterisks and treats any
-    // all-asterisk value as "keep the stored password".
+  test("password descriptions match Paperless 3.5's constant mask", () => {
+    // Paperless 3.5 masks every password as exactly 10 asterisks
+    // (OBFUSCATED_PASSWORD_MASK) and treats any all-asterisk value as "keep the
+    // stored password".
     const { server, tools } = createMockServer();
     registerMailTools(server, createMockApi({}));
     const passwordDoc = String(
@@ -38,9 +39,9 @@ describe("mail tools", () => {
     );
     const testDoc = tools.get("test_mail_account")!.description;
 
+    assert.match(passwordDoc, /always 10 asterisks/);
     for (const text of [passwordDoc, testDoc]) {
-      assert.doesNotMatch(text, /"\*{10}"/);
-      assert.match(text, /all asterisks/);
+      assert.match(text, /all.asterisks/);
     }
   });
 });
