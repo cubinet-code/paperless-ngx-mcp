@@ -12,7 +12,7 @@
 <!-- How did you verify this works? -->
 - [ ] `npm test` passes
 - [ ] `npm run build` passes
-- [ ] `npm run test:e2e` passes against the Paperless-ngx 3.2.1 container (`npm run test:e2e:up` first)
+- [ ] `npm run test:e2e` passes against the Paperless-ngx 3.5.1 container (`npm run test:e2e:up` first)
 - [ ] Any new or changed request/response shape has an e2e test that round-trips against the container — unit tests with mocks alone don't count
 
 ## Checklist

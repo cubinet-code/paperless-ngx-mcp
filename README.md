@@ -19,7 +19,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for [Paperle
 
 ## Compatibility
 
-Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.1.1` for Paperless 2.x. The package's major.minor tracks the Paperless-ngx major.minor it targets (3.5.x targets Paperless 3.5); there are no `1.x` or `2.x` releases.
+Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.2.1` for Paperless 3.2–3.4 and `paperless-ngx-mcp@3.1.1` for Paperless 2.x–3.1. The package's major.minor tracks the Paperless-ngx major.minor it targets (3.5.x targets Paperless 3.5); there are no `1.x` or `2.x` releases.
 
 ## Quick Start
 
@@ -112,7 +112,7 @@ docker run -d -p 127.0.0.1:3000:3000 \
 | Variable | Required | Purpose |
 |---|---|---|
 | `PAPERLESS_URL` | yes | Base URL the MCP server uses to talk to Paperless-NGX. |
-| `PAPERLESS_API_KEY` | stdio only | API token (see above). Not used in HTTP mode, where each client sends its own. |
+| `PAPERLESS_API_KEY` | stdio only | API token (see above). Leave it unset in HTTP mode: each client sends its own token, and the server refuses to start with a server-wide one. |
 | `PAPERLESS_PUBLIC_URL` | no | Public URL the assistant uses when constructing browser links to documents. Falls back to `PAPERLESS_URL`. |
 | `PAPERLESS_FILE_ROOT` | no | stdio only: a folder the server may read uploads from by path (see [Uploading files](#uploading-files)). Without it, files must be sent as base64. |
 | `PAPERLESS_MCP_HOST` | no | HTTP only: address to listen on. Default `127.0.0.1`. |
@@ -330,7 +330,7 @@ PAPERLESS_URL=https://paperless.example.com npx -y paperless-ngx-mcp --http --po
 - **No server-wide token.** Setting `PAPERLESS_API_KEY` or `--token` together with `--http` stops the server at startup. For a quick local test without authentication, `--insecureNoAuth` uses `PAPERLESS_API_KEY` for every request; it only works on a loopback address, refuses `--allowedHosts` / `--allowedOrigins`, and must never sit behind a proxy such as `tailscale serve`.
 - **Private by default.** The server listens on `127.0.0.1` (`--host` changes it) and only accepts loopback `Host` headers, which blocks DNS-rebinding attacks from web pages. Add the names your clients use with `--allowedHosts`. Requests carrying a foreign browser `Origin` are refused.
 - **Stateless.** Each request is served on its own; there are no sessions, so `GET` and `DELETE /mcp` answer `405`. Request bodies are limited to 4 MiB, which also limits base64 uploads over HTTP to about 3 MB.
-- The legacy SSE transport (`GET /sse` + `POST /messages`) was removed in 3.3.0. Clients must use Streamable HTTP at `/mcp`.
+- The legacy SSE transport (`GET /sse` + `POST /messages`) was removed in 3.5.1. Clients must use Streamable HTTP at `/mcp`.
 
 #### Remote access over Tailscale
 
@@ -361,8 +361,10 @@ bearer_token_env_var = "PAPERLESS_TOKEN"
 
 ## Error Handling
 
+A missing `PAPERLESS_URL` (or, in stdio mode, `PAPERLESS_API_KEY`) stops the server at startup with a message saying what to set. In HTTP mode a missing or rejected client token gets `401` before any tool runs.
+
 Tool calls return clear errors when:
-- `PAPERLESS_URL` or `PAPERLESS_API_KEY` is missing or wrong
+- The API token is wrong (stdio mode)
 - The Paperless-NGX server is unreachable
 - The underlying API rejects the operation — Paperless's own message is passed through (e.g. `{"non_field_errors":["password not specified"]} (HTTP 400)`), while HTML error pages are reduced to the status line
 - A Paperless call doesn't finish within 90 seconds (downloads are exempt); for a timed-out write the error warns that the change may already have been applied
@@ -397,7 +399,7 @@ npm run test:e2e:down  # tear down and remove volumes
 Runs against `ghcr.io/paperless-ngx/paperless-ngx:3.5.1`.
 
 Built with:
-- [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) — MCP server SDK
+- [MCP TypeScript SDK v2](https://github.com/modelcontextprotocol/typescript-sdk) (`@modelcontextprotocol/server`, `/node`, `/express`) — MCP server
 - [zod](https://github.com/colinhacks/zod) — schema validation
 - [axios](https://github.com/axios/axios) — HTTP client (with keep-alive agents, a 60s idle timeout and a 90s per-request deadline)
 

@@ -147,7 +147,7 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "test_mail_account",
     {
-      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). Note: Paperless 3.2 answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
+      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). Note: Paperless answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
       inputSchema: z.object({
         id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
         ...mailAccountFields,

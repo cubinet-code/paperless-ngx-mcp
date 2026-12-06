@@ -26,7 +26,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - **Targets Paperless-ngx 3.5** (tested against 3.5.1). Older 3.x releases are not supported.
 - **Bulk tools wait for Paperless to finish.** Paperless 3.5 queues every document bulk operation and answers before anything has changed. `edit_documents_bulk` and `merge_documents_as_versions` now wait for the queued task (up to 60 s) and return its `task_id` and `status`; a failed task is an error instead of an "OK". Before this, a follow-up call could see the old state, e.g. an `all: true` reassignment right after a `set_correspondent` matched no documents.
 - **Descriptions follow Paperless 3.5:** relative dates in custom-field queries (`["Expiry", "range", ["today", "in 30 days"]]`), mail passwords masked as a constant 10 asterisks, `barcodes` in `get_document_metadata` and the `barcodes:` search field.
-- **Moved to MCP TypeScript SDK v2** (`@modelcontextprotocol/server`, `/node`, `/express`), replacing `@modelcontextprotocol/sdk` v1, whose support ends in early 2027. Tool names, descriptions and input schemas are unchanged; schemas are now published as JSON Schema 2020-12 instead of draft-07. In stdio mode the server also accepts clients that speak the 2026-07-28 protocol revision.
+- **Moved to MCP TypeScript SDK v2** (`@modelcontextprotocol/server`, `/node`, `/express`), replacing `@modelcontextprotocol/sdk` v1, whose support ends in early 2027. Tool names and input schemas are unchanged by the SDK move; schemas are now published as JSON Schema 2020-12 instead of draft-07. In stdio mode the server also accepts clients that speak the 2026-07-28 protocol revision.
 
 ## [3.2.1] — 2026-10-01
 
