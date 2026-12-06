@@ -16,6 +16,8 @@ import {
   approvalStateVerify,
   approveSelection,
   createApprovalGate,
+  isApprovedSelection,
+  MAX_SELECTED_IDS,
   parseApprovalMode,
   quoteUntrusted,
   type ApprovalMode,
@@ -67,6 +69,26 @@ async function connect({
       return { content: [{ type: "text", text: "sent" }] };
     }
   );
+  // A selection-bound tool at the cap: as many ids as one approval may carry.
+  const selections = { resolved: 0, approved: [] as number[][] };
+  server.registerTool(
+    "send_selection",
+    { description: "Fake selection-bound tool", inputSchema: z.object({ tag: z.number() }) },
+    async (args, ctx) => {
+      const outcome = await approveSelection(gate, ctx, {
+        tool: "send_selection",
+        args,
+        resolve: async () => {
+          selections.resolved++;
+          return Array.from({ length: MAX_SELECTED_IDS }, (_, i) => i + 1);
+        },
+        describe: async (ids) => [`${ids.length} documents`],
+      });
+      if (!isApprovedSelection(outcome)) return outcome;
+      selections.approved.push(outcome.ids);
+      return { content: [{ type: "text", text: "sent" }] };
+    }
+  );
 
   const client = new Client(
     { name: "approval-test", version: "0" },
@@ -88,9 +110,9 @@ async function connect({
   await client.connect(clientSide);
   assert.equal(client.getProtocolEra(), era === "2026" ? "modern" : "legacy");
 
-  const call = async (args: Record<string, unknown>) =>
-    (await client.callTool({ name: "send_thing", arguments: args })) as CallToolResult;
-  return { call, runs, prompts, close: () => client.close() };
+  const call = async (args: Record<string, unknown>, name = "send_thing") =>
+    (await client.callTool({ name, arguments: args })) as CallToolResult;
+  return { call, runs, prompts, selections, close: () => client.close() };
 }
 
 const text = (result: CallToolResult) =>
@@ -116,6 +138,22 @@ describe("approval gate over a real client", () => {
             required: ["approve"],
           });
           assert.deepEqual(runs, [{ id: 1 }]);
+        } finally {
+          await close();
+        }
+      });
+
+      test("a selection at the cap survives the real round trip: the approved round gets the prompt-time ids", async () => {
+        const { call, selections, prompts, close } = await connect({ era, elicit: accept });
+        try {
+          const result = await call({ tag: 1 }, "send_selection");
+          assert.equal(text(result), "sent", JSON.stringify(result).slice(0, 300));
+          assert.equal(prompts.length, 1);
+          assert.match(prompts[0].message, /10000 documents/);
+          assert.equal(selections.resolved, 1, "the approving round didn't resolve again");
+          assert.equal(selections.approved.length, 1);
+          assert.equal(selections.approved[0].length, MAX_SELECTED_IDS);
+          assert.equal(selections.approved[0][MAX_SELECTED_IDS - 1], MAX_SELECTED_IDS);
         } finally {
           await close();
         }
