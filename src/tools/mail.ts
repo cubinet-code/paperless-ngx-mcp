@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
-import { approvalConfirmField, quoteDestination } from "./utils/approvalSummary";
+import { approvalConfirmField, mergeAction, quoteDestination } from "./utils/approvalSummary";
 import { isLocalOrPrivateHost } from "./utils/hostAddress";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
@@ -386,7 +386,7 @@ export function registerMailTools(
       // Only edits that decide which mailbox gets emptied, and how, need the stored rule.
       if ([data.action, data.account, data.folder, data.action_parameter].some((v) => v !== undefined)) {
         const stored = await api.request<MailRuleTarget>(`/mail_rules/${id}/`);
-        const after: MailRuleTarget = { ...stored, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) };
+        const after = mergeAction<MailRuleTarget>(stored, data);
         const differs = (field: keyof MailRuleTarget) => data[field] !== undefined && data[field] !== stored[field];
         const asks =
           changesMailbox(after.action) &&
