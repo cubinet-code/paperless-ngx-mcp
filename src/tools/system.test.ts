@@ -127,7 +127,9 @@ describe("empty_trash tool", () => {
     assert.equal(requests.length, 1);
     const summary = requests[0].summary.join("\n");
     assert.match(summary, /Permanently delete 7 documents/);
-    for (const id of [1, 2, 3, 4, 5]) assert.ok(summary.includes(`Document ${id}: "Trashed ${id}"`), summary);
+    for (const id of [1, 2, 3, 4, 5]) {
+      assert.ok(summary.includes(`Document ${id}: "Trashed ${id}" (file "scan-${id}.pdf", added 2026-01-02)`), summary);
+    }
     assert.ok(!summary.includes("Trashed 6"), summary);
     assert.match(summary, /and 2 more/);
     assert.deepEqual(posts, [{ action: "empty", documents: [1, 2, 3, 4, 5, 6, 7] }]);

@@ -66,7 +66,7 @@ describe("approval of critical actions (e2e)", () => {
   test("declined create_share_link leaves no share link behind", async () => {
     const before = await shareLinkIds();
     const { prompt, result } = await callWithAnswer(harness, "create_share_link", { document: doc.id }, { action: "decline" });
-    assert.ok(prompt.includes(`Document ${doc.id}: "${doc.title}"`), prompt);
+    assert.ok(prompt.includes(`Document ${doc.id}: "${doc.title}" (file "${doc.title}.pdf", added `), prompt);
     assert.ok(prompt.includes("Expires: never"), prompt);
     assert.equal(result.isError, undefined);
     assert.equal(text(result), NOT_APPROVED);

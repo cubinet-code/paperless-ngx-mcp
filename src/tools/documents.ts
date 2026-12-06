@@ -9,7 +9,9 @@ import { Annotations } from "./utils/annotations";
 import {
   accessEffects,
   approvalConfirmField,
+  describeDocument,
   describeDocumentIds,
+  DOCUMENT_IDENTITY_FIELDS,
   describeOutboundAction,
   isOutboundAction,
   quoteAddresses,
@@ -852,13 +854,14 @@ export function registerDocumentTools(
 
       // A new owner decides who can see the document: ask first.
       if (updateData.owner !== undefined) {
-        const current = await api.getDocument(id, ["id", "title", "owner"]);
+        const current = await api.getDocument(id, [...DOCUMENT_IDENTITY_FIELDS, "owner"]);
         if (current.owner !== updateData.owner) {
           const verdict = await approval(ctx, {
             tool: "update_document",
             args,
             summary: [
-              `Change the owner of document ${id} ${quoteUntrusted(current.title)}: ${describeOwner(current.owner)} → ${describeOwner(updateData.owner)}`,
+              `Change the owner: ${describeOwner(current.owner)} → ${describeOwner(updateData.owner)}`,
+              describeDocument(current),
             ],
           });
           if (verdict !== "approved") return verdict;
@@ -896,14 +899,14 @@ export function registerDocumentTools(
     },
     withErrorHandling(async (args, ctx) => {
       const { id, confirm, ...emailData } = args;
-      const doc = await api.getDocument(id, ["id", "title"]);
+      const doc = await api.getDocument(id, DOCUMENT_IDENTITY_FIELDS);
       const verdict = await approval(ctx, {
         tool: "email_document",
         args,
         summary: [
           `Email to: ${quoteAddresses(emailData.addresses)}`,
           `Subject: ${quoteUntrusted(emailData.subject)}`,
-          `Document ${doc.id}: ${quoteUntrusted(doc.title)}`,
+          describeDocument(doc),
         ],
       });
       if (verdict !== "approved") return verdict;

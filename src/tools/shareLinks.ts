@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
-import { approvalConfirmField, describeDocumentIds } from "./utils/approvalSummary";
+import { approvalConfirmField, describeDocument, describeDocumentIds, DOCUMENT_IDENTITY_FIELDS } from "./utils/approvalSummary";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
@@ -71,13 +71,13 @@ export function registerShareLinkTools(
     },
     withErrorHandling(async (args, ctx) => {
       const { confirm, ...link } = args;
-      const doc = await api.getDocument(link.document, ["id", "title"]);
+      const doc = await api.getDocument(link.document, DOCUMENT_IDENTITY_FIELDS);
       const verdict = await approval(ctx, {
         tool: "create_share_link",
         args,
         summary: [
           "Create a public share link (anyone with the link can download the file) for:",
-          `Document ${doc.id}: ${quoteUntrusted(doc.title)}`,
+          describeDocument(doc),
           `Expires: ${link.expiration ? quoteUntrusted(link.expiration) : "never"}`,
         ],
       });

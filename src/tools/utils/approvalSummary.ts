@@ -21,17 +21,39 @@ export const quoteDestination = (text: string) => quoteUntrusted(text, Infinity)
 /** How many documents a prompt names before it summarises the rest. */
 const LISTED_DOCUMENTS = 5;
 
-const documentLine = (id: number, title: string | undefined) =>
-  `Document ${id}: ${title === undefined ? "(title unavailable)" : quoteUntrusted(title)}`;
+/** What a prompt shows to identify a document. */
+export interface DocumentIdentity {
+  id: number;
+  title?: string;
+  original_file_name?: string | null;
+  added?: string | null;
+}
 
-/** One line per document (id and quoted title) for the first `limit` of `docs`, then how many more. */
+/** The document fields `describeDocument` reads, for a `fields=` query. */
+export const DOCUMENT_IDENTITY_FIELDS = ["id", "title", "original_file_name", "added"];
+
+/**
+ * One line naming a document: id, quoted title, and the original file name and
+ * added date, which (unlike the title) an agent can't change, so a retitled
+ * document can't pass for another one.
+ */
+export function describeDocument(doc: DocumentIdentity): string {
+  const title = doc.title === undefined ? "(title unavailable)" : quoteUntrusted(doc.title);
+  const details = [
+    doc.original_file_name ? `file ${quoteUntrusted(doc.original_file_name)}` : "",
+    doc.added ? `added ${doc.added.slice(0, 10)}` : "",
+  ].filter(Boolean);
+  return `Document ${doc.id}: ${title}${details.length ? ` (${details.join(", ")})` : ""}`;
+}
+
+/** One line per document for the first `limit` of `docs`, then how many more. */
 export function describeDocuments(
-  docs: Array<{ id: number; title: string }>,
+  docs: DocumentIdentity[],
   total = docs.length,
   limit = LISTED_DOCUMENTS
 ): string[] {
   const shown = docs.slice(0, limit);
-  const lines = shown.map((d) => documentLine(d.id, d.title));
+  const lines = shown.map(describeDocument);
   if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
   return lines;
 }
@@ -47,10 +69,10 @@ export async function describeDocumentIds(
 ): Promise<string[]> {
   const shown = ids.slice(0, limit);
   const page = await api.getDocuments(
-    `?${buildQueryString({ id__in: shown.join(","), fields: "id,title", page_size: shown.length })}`
+    `?${buildQueryString({ id__in: shown.join(","), fields: DOCUMENT_IDENTITY_FIELDS.join(","), page_size: shown.length })}`
   );
-  const titles = new Map((page.results ?? []).map((d) => [d.id, d.title]));
-  const lines = shown.map((id) => documentLine(id, titles.get(id)));
+  const found = new Map((page.results ?? []).map((d) => [d.id, d]));
+  const lines = shown.map((id) => describeDocument(found.get(id) ?? { id }));
   if (ids.length > shown.length) lines.push(`…and ${ids.length - shown.length} more`);
   return lines;
 }

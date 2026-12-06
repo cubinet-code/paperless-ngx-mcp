@@ -23,8 +23,8 @@ const NOT_APPROVED = "Not approved — nothing was changed.";
 const DECLINED: CallToolResult = { content: [{ type: "text", text: NOT_APPROVED }] };
 const MASK = "**********";
 
-const DOCS: Record<number, { id: number; title: string; owner: number | null }> = {
-  7: { id: 7, title: "Tax return 2025", owner: 3 },
+const DOCS: Record<number, { id: number; title: string; owner: number | null; original_file_name?: string; added?: string }> = {
+  7: { id: 7, title: "Tax return 2025", owner: 3, original_file_name: "tax-2025.pdf", added: "2026-03-01T09:00:00Z" },
   8: { id: 8, title: "Payslip\nMarch", owner: 3 },
   9: { id: 9, title: "Lease", owner: 3 },
   10: { id: 10, title: "Doc 10", owner: 3 },
@@ -186,13 +186,13 @@ const ASKS: Case[] = [
     name: "email_document",
     tool: "email_document",
     args: { id: 7, addresses: "accountant@example.com, other@example.org", subject: "My taxes", message: "Attached." },
-    shows: ['"accountant@example.com"', '"other@example.org"', '"My taxes"', 'Document 7: "Tax return 2025"'],
+    shows: ['"accountant@example.com"', '"other@example.org"', '"My taxes"', 'Document 7: "Tax return 2025" (file "tax-2025.pdf", added 2026-03-01)'],
   },
   {
     name: "create_share_link without expiry",
     tool: "create_share_link",
     args: { document: 7 },
-    shows: ['Document 7: "Tax return 2025"', "Expires: never"],
+    shows: ['Document 7: "Tax return 2025" (file "tax-2025.pdf", added 2026-03-01)', "Expires: never"],
   },
   {
     name: "create_share_link with expiry",
@@ -204,7 +204,7 @@ const ASKS: Case[] = [
     name: "create_share_link_bundle",
     tool: "create_share_link_bundle",
     args: { document_ids: [7, 8], expiration_days: 7 },
-    shows: ['Document 7: "Tax return 2025"', 'Document 8: "Payslip March"', "7 days"],
+    shows: ['Document 7: "Tax return 2025" (file "tax-2025.pdf", added 2026-03-01)', 'Document 8: "Payslip March"', "7 days"],
   },
   {
     name: "create_share_link_bundle without expiry",
@@ -333,7 +333,7 @@ const ASKS: Case[] = [
     name: "edit_documents_bulk delete",
     tool: "edit_documents_bulk",
     args: { documents: [7, 8, 9, 10, 11, 12], method: "delete", confirm: true },
-    shows: ["delete", "6 documents", 'Document 7: "Tax return 2025"', 'Document 11: "Doc 11"', "1 more"],
+    shows: ["delete", "6 documents", 'Document 7: "Tax return 2025" (file "tax-2025.pdf", added 2026-03-01)', 'Document 11: "Doc 11"', "1 more"],
   },
   {
     name: "edit_documents_bulk delete with all + filters",
@@ -453,7 +453,7 @@ const ASKS: Case[] = [
     name: "update_document changing the owner",
     tool: "update_document",
     args: { id: 7, owner: 5 },
-    shows: ['"Tax return 2025"', "user 3 → user 5"],
+    shows: ['Document 7: "Tax return 2025" (file "tax-2025.pdf", added 2026-03-01)', "user 3 → user 5"],
   },
   {
     name: "update_document clearing the owner",
