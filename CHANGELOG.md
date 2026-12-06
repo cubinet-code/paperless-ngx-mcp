@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **File and image results used bare file names as their resource URI.** `download_document`, `get_document_thumbnail`, `get_document_preview` and `download_documents_bulk` now label the embedded file with an absolute URI (`paperless://files/documents/<id>/<file name>`, `paperless://files/bulk-download.zip`), as the MCP specification requires; clients that validate it dropped these results before. The file bytes and MIME types are unchanged. Reported by @AcidReign81 in #5.
+
 ## [3.5.1] — 2026-12-06
 
 Targets **Paperless-ngx 3.5** (tested against 3.5.1), hardens HTTP mode and file input, and moves to the MCP TypeScript SDK v2. From this release the version's major.minor follows the Paperless-ngx release it targets.

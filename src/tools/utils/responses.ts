@@ -19,3 +19,14 @@ export function parseFilenameFromContentDisposition(
     header?.split("filename=")[1]?.replace(/"/g, "") || fallback
   );
 }
+
+/**
+ * Absolute URI for a binary resource embedded in a tool result. The MCP spec
+ * requires `uri` to be a URI, and strict clients drop results that carry a
+ * bare file name. Each segment is percent-encoded, so a file name from
+ * Paperless (which can contain "/", "?" or "#") stays one path segment.
+ * The URI only labels the inline bytes; it can't be fetched.
+ */
+export function resourceUri(...segments: (string | number)[]): string {
+  return `paperless://files/${segments.map((s) => encodeURIComponent(String(s))).join("/")}`;
+}

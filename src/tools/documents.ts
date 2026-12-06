@@ -19,6 +19,7 @@ import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/ta
 import {
   parseFilenameFromContentDisposition,
   requireConfirm,
+  resourceUri,
 } from "./utils/responses";
 import { buildQueryString } from "./utils/queryString";
 import { paginationFields, permissionsSchema } from "./utils/schemas";
@@ -554,7 +555,7 @@ export function registerDocumentTools(
           {
             type: "resource",
             resource: {
-              uri: filename,
+              uri: resourceUri("documents", args.id, filename),
               blob: Buffer.from(response.data).toString("base64"),
               mimeType: "application/pdf",
             },
@@ -580,7 +581,7 @@ export function registerDocumentTools(
           {
             type: "resource",
             resource: {
-              uri: `document-${args.id}-thumb.webp`,
+              uri: resourceUri("documents", args.id, "thumbnail.webp"),
               blob: Buffer.from(response.data).toString("base64"),
               mimeType: "image/webp",
             },
@@ -775,7 +776,7 @@ export function registerDocumentTools(
           {
             type: "resource",
             resource: {
-              uri: `document-${args.id}-preview.webp`,
+              uri: resourceUri("documents", args.id, "preview.webp"),
               blob: Buffer.from(response.data).toString("base64"),
               mimeType: "image/webp",
             },

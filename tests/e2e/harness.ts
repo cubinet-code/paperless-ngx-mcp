@@ -23,6 +23,8 @@ interface RegisteredTool {
 
 export interface E2EHarness {
   callTool: <T = unknown>(name: string, args?: Record<string, unknown>) => Promise<T>;
+  /** The whole tool result, for tools that return images or files instead of text. */
+  callToolRaw: (name: string, args?: Record<string, unknown>) => Promise<CallToolResult>;
   api: PaperlessAPI;
 }
 
@@ -63,15 +65,20 @@ export function createHarness(
   registerMailTools(server, api);
   registerSystemTools(server, api);
 
+  async function callToolRaw(name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> {
+    const tool = tools.get(name);
+    if (!tool) throw new Error(`Tool not registered: ${name}`);
+    // Apply the tool's Zod schema like the real MCP SDK does, so e2e tests
+    // exercise the full input pipeline (schema validation + body + API).
+    const validated = z.object(tool.schema as z.ZodRawShape).parse(args);
+    return tool.callback(validated as Record<string, unknown>);
+  }
+
   return {
     api,
+    callToolRaw,
     async callTool<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-      const tool = tools.get(name);
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      // Apply the tool's Zod schema like the real MCP SDK does, so e2e tests
-      // exercise the full input pipeline (schema validation + body + API).
-      const validated = z.object(tool.schema as z.ZodRawShape).parse(args);
-      const result = await tool.callback(validated as Record<string, unknown>);
+      const result = await callToolRaw(name, args);
       const textItem = result.content.find((c) => c.type === "text");
       if (!textItem || !("text" in textItem)) {
         throw new Error(`Tool ${name} returned no text content`);
