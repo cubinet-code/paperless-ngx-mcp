@@ -12,7 +12,6 @@ import {
 } from "@modelcontextprotocol/server";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { requireConfirm } from "./tools/utils/responses";
 
 /** `ask`: a human approves critical actions in a prompt. `off`: `confirm: true` suffices. */
 export type ApprovalMode = "ask" | "off";
@@ -49,6 +48,8 @@ const APPROVED = z.object({ approve: z.literal(true) });
 const NO_ELICITATION =
   "This action needs your approval, but this MCP client can't show approval prompts. To allow it without a prompt, set PAPERLESS_APPROVAL=off (Claude Desktop: the extension's Approval setting). Nothing was changed.";
 const NOT_APPROVED = "Not approved — nothing was changed.";
+const CONFIRM_NEEDED =
+  "Approval prompts are off (PAPERLESS_APPROVAL=off), so this action runs only with confirm: true. That guards against mistakes; it is not a human check. To be asked instead, set PAPERLESS_APPROVAL=ask (Claude Desktop: the extension's Approval setting). Nothing was changed.";
 
 interface ApprovalState {
   /** Hash of tool, arguments and token. */
@@ -90,10 +91,18 @@ function isLive(nonce: string): boolean {
   return expires !== undefined && expires > Date.now();
 }
 
-/** JSON with object keys sorted, so the same arguments always hash the same. */
+/**
+ * JSON with object keys sorted, so the same arguments always hash the same.
+ * Only plain objects and arrays are walked: anything else (a Date, a Map, a
+ * class instance) would hash as `{}` and match other arguments, so it throws.
+ */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error("Approval can only bind plain JSON arguments; got a non-plain object.");
+    }
     const entries = Object.entries(value)
       .filter(([, v]) => v !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -134,9 +143,17 @@ const textResult = (text: string, isError?: true): CallToolResult => ({
  *   mistakes; it is not a human decision.
  *
  * @param tokenHash SHA-256 of the caller's Paperless token (HTTP); stdio has none.
- * @param clientCapabilities What a 2025-era client declared at initialize;
- *   2026-era requests carry their own.
+ * @param clientCapabilities What a 2025-era client declared at initialize
+ *   (`() => server.server.getClientCapabilities()`); 2026-era requests carry
+ *   their own. Required for `ask`, so a 2025-era client can't be refused by
+ *   accident.
  */
+export function createApprovalGate(mode: "off"): ApprovalGate;
+export function createApprovalGate(
+  mode: ApprovalMode,
+  tokenHash: string | undefined,
+  clientCapabilities: () => ClientCapabilities | undefined
+): ApprovalGate;
 export function createApprovalGate(
   mode: ApprovalMode,
   tokenHash?: string,
@@ -144,8 +161,8 @@ export function createApprovalGate(
 ): ApprovalGate {
   return async (ctx, { tool, args, summary }) => {
     if (mode === "off") {
-      requireConfirm((args as { confirm?: unknown } | undefined)?.confirm === true);
-      return "approved";
+      const confirmed = (args as { confirm?: unknown } | undefined)?.confirm === true;
+      return confirmed ? "approved" : textResult(CONFIRM_NEEDED, true);
     }
 
     const hash = approvalHash(tool, args, tokenHash);

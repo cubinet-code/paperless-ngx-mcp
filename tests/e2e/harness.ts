@@ -1,4 +1,4 @@
-import { CallToolResult } from "@modelcontextprotocol/server";
+import type { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../../src/api/PaperlessAPI";
 import { registerCorrespondentTools } from "../../src/tools/correspondents";
@@ -13,25 +13,35 @@ import { registerSystemTools } from "../../src/tools/system";
 import { registerTagTools } from "../../src/tools/tags";
 import { registerMailTools } from "../../src/tools/mail";
 import { registerWorkflowTools } from "../../src/tools/workflows";
+import type { ApprovalGate } from "../../src/approval";
 import type { FileInputPolicy } from "../../src/tools/utils/fileInput";
+import type { ToolResult } from "../../src/tools/utils/middlewares";
+
+/** Approves every critical action, as a user clicking "approve" would. */
+const approveAll: ApprovalGate = async () => "approved";
 
 interface RegisteredTool {
   name: string;
   schema: unknown;
-  callback: (args: Record<string, unknown>, extra?: unknown) => Promise<CallToolResult>;
+  callback: (args: Record<string, unknown>, ctx?: ServerContext) => Promise<ToolResult>;
 }
 
 export interface E2EHarness {
   callTool: <T = unknown>(name: string, args?: Record<string, unknown>) => Promise<T>;
-  /** The whole tool result, for tools that return images or files instead of text. */
-  callToolRaw: (name: string, args?: Record<string, unknown>) => Promise<CallToolResult>;
+  /**
+   * The whole tool result, for tools that return images or files instead of
+   * text. `ctx` stands in for the SDK's request context; with a real approval
+   * gate the result can be its prompt (an `InputRequiredResult`) instead.
+   */
+  callToolRaw: (name: string, args?: Record<string, unknown>, ctx?: ServerContext) => Promise<CallToolResult>;
   api: PaperlessAPI;
 }
 
 export function createHarness(
   baseUrl: string,
   token: string,
-  fileInput?: FileInputPolicy
+  fileInput?: FileInputPolicy,
+  approval: ApprovalGate = approveAll
 ): E2EHarness {
   const api = new PaperlessAPI(baseUrl, token);
   const tools = new Map<string, RegisteredTool>();
@@ -52,7 +62,7 @@ export function createHarness(
     },
   };
 
-  registerDocumentTools(server, api, fileInput);
+  registerDocumentTools(server, api, fileInput, approval);
   registerDocumentVersionTools(server, api, fileInput);
   registerTagTools(server, api);
   registerCorrespondentTools(server, api);
@@ -60,18 +70,22 @@ export function createHarness(
   registerCustomFieldTools(server, api);
   registerStoragePathTools(server, api);
   registerSavedViewTools(server, api);
-  registerShareLinkTools(server, api);
-  registerWorkflowTools(server, api);
-  registerMailTools(server, api);
+  registerShareLinkTools(server, api, approval);
+  registerWorkflowTools(server, api, approval);
+  registerMailTools(server, api, approval);
   registerSystemTools(server, api);
 
-  async function callToolRaw(name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> {
+  async function callToolRaw(
+    name: string,
+    args: Record<string, unknown> = {},
+    ctx?: ServerContext
+  ): Promise<CallToolResult> {
     const tool = tools.get(name);
     if (!tool) throw new Error(`Tool not registered: ${name}`);
     // Apply the tool's Zod schema like the real MCP SDK does, so e2e tests
     // exercise the full input pipeline (schema validation + body + API).
     const validated = z.object(tool.schema as z.ZodRawShape).parse(args);
-    return tool.callback(validated as Record<string, unknown>);
+    return (await tool.callback(validated as Record<string, unknown>, ctx)) as CallToolResult;
   }
 
   return {

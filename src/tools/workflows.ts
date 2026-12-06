@@ -1,7 +1,15 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
+import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
+import {
+  approvalConfirmField,
+  describeOutboundAction,
+  isNewOutboundTarget,
+  type OutboundActionShape,
+} from "./utils/approvalSummary";
+import { fetchAllPages, type PaginatedResponse } from "./utils/paginate";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
@@ -217,7 +225,15 @@ function refuseMaskedPasswords(actions: MaskableAction[]): void {
   }
 }
 
-export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
+/** True when an incoming action is, or carries the settings of, an email or webhook action. */
+const mayBeOutbound = (action: OutboundActionShape) =>
+  action.type === 3 || action.type === 4 || action.email != null || action.webhook != null;
+
+export function registerWorkflowTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  approval: ApprovalGate = createApprovalGate("off")
+) {
   server.registerTool(
     "list_workflow_actions",
     {
@@ -258,14 +274,24 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
       inputSchema: z.object({
         type: workflowActionType,
         ...workflowActionFields,
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
-      refuseMaskedPasswords([args]);
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...action } = args;
+      refuseMaskedPasswords([action]);
+      if (isNewOutboundTarget(action, undefined)) {
+        const verdict = await approval(ctx, {
+          tool: "create_workflow_action",
+          args,
+          summary: ["Create a workflow action (not part of any workflow yet) that sends documents out of Paperless:", describeOutboundAction(action)],
+        });
+        if (verdict !== "approved") return verdict;
+      }
       const response = await api.request("/workflow_actions/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(action),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(maskAction(response)) }],
@@ -281,16 +307,42 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
         id: z.number(),
         type: workflowActionType.optional(),
         ...workflowActionFields,
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.UPDATE,
     },
-    withErrorHandling(async (args) => {
-      const { id, ...data } = args;
-      if (keepsStoredPasswords(data.passwords)) {
-        // Paperless re-validates a type-5 action on PATCH, so the stored
-        // passwords have to be sent back rather than left out.
-        const current = await api.request<MaskableAction>(`/workflow_actions/${id}/`);
-        data.passwords = current.passwords;
+    withErrorHandling(async (args, ctx) => {
+      const { id, confirm, ...data } = args;
+      const keepPasswords = keepsStoredPasswords(data.passwords);
+      if (keepPasswords || mayBeOutbound(data)) {
+        const current = await api.request<MaskableAction & OutboundActionShape>(`/workflow_actions/${id}/`);
+        const after: OutboundActionShape = {
+          type: data.type ?? current.type,
+          email: data.email !== undefined ? data.email : current.email,
+          webhook: data.webhook !== undefined ? data.webhook : current.webhook,
+        };
+        if (isNewOutboundTarget(after, current)) {
+          const workflows = await fetchAllPages((qs) =>
+            api.request<PaginatedResponse<{ name: string; actions?: Array<{ id?: number }> }>>(`/workflows/?${qs}`)
+          );
+          const names = workflows
+            .filter((w) => w.actions?.some((a) => a.id === id))
+            .map((w) => quoteUntrusted(w.name));
+          const verdict = await approval(ctx, {
+            tool: "update_workflow_action",
+            args,
+            summary: [
+              `Change workflow action ${id} (${names.length ? `in workflow ${names.join(", ")}` : "not part of any workflow"}) so it sends documents out of Paperless:`,
+              describeOutboundAction(after),
+            ],
+          });
+          if (verdict !== "approved") return verdict;
+        }
+        if (keepPasswords) {
+          // Paperless re-validates a type-5 action on PATCH, so the stored
+          // passwords have to be sent back rather than left out.
+          data.passwords = current.passwords;
+        }
       }
       const response = await api.request(`/workflow_actions/${id}/`, {
         method: "PATCH",
@@ -468,14 +520,28 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
         enabled: z.boolean().optional().describe("Default true"),
         triggers: z.array(newTriggerInput).min(1).describe("New triggers (any id is ignored)"),
         actions: z.array(newActionInput).min(1).describe("New actions (any id is ignored)"),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
-      refuseMaskedPasswords(args.actions);
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...workflow } = args;
+      refuseMaskedPasswords(workflow.actions);
+      const outbound = workflow.actions.filter((a) => isNewOutboundTarget(a, undefined));
+      if (outbound.length > 0) {
+        const verdict = await approval(ctx, {
+          tool: "create_workflow",
+          args,
+          summary: [
+            `Create workflow ${quoteUntrusted(workflow.name)}, whose actions send documents out of Paperless:`,
+            ...outbound.map(describeOutboundAction),
+          ],
+        });
+        if (verdict !== "approved") return verdict;
+      }
       const response = await api.request("/workflows/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(workflow),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(maskWorkflow(response)) }],
@@ -494,16 +560,23 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
         enabled: z.boolean().optional(),
         triggers: z.array(nestedTriggerInput).optional(),
         actions: z.array(nestedActionInput).optional(),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.UPDATE,
     },
-    withErrorHandling(async (args) => {
-      const { id, ...data } = args;
-      if (data.actions?.some((a) => keepsStoredPasswords(a.passwords))) {
-        const current = await api.request<{ actions: MaskableAction[] }>(`/workflows/${id}/`);
-        data.actions = data.actions.map((action) => {
+    withErrorHandling(async (args, ctx) => {
+      const { id, confirm, ...data } = args;
+      const keepPasswords = data.actions?.some((a) => keepsStoredPasswords(a.passwords)) ?? false;
+      if (data.actions && (keepPasswords || data.actions.some(mayBeOutbound))) {
+        const current = await api.request<{ name: string; actions: Array<MaskableAction & OutboundActionShape> }>(
+          `/workflows/${id}/`
+        );
+        // An id that isn't one of this workflow's actions counts as new.
+        const storedAction = (action: { id?: number | null }) =>
+          action.id == null ? undefined : current.actions.find((a) => a.id === action.id);
+        const actions = data.actions.map((action) => {
           if (!keepsStoredPasswords(action.passwords)) return action;
-          const stored = current.actions.find((a) => a.id === action.id);
+          const stored = storedAction(action);
           if (!stored) {
             throw new Error(
               "Masked passwords can only be kept for an existing action — include the action's id from get_workflow, or provide the real passwords."
@@ -511,6 +584,19 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
           }
           return { ...action, passwords: stored.passwords };
         });
+        const outbound = data.actions.filter((a) => isNewOutboundTarget(a, storedAction(a)));
+        if (outbound.length > 0) {
+          const verdict = await approval(ctx, {
+            tool: "update_workflow",
+            args,
+            summary: [
+              `Change workflow ${quoteUntrusted(data.name ?? current.name)} so its actions send documents out of Paperless:`,
+              ...outbound.map(describeOutboundAction),
+            ],
+          });
+          if (verdict !== "approved") return verdict;
+        }
+        data.actions = actions;
       }
       const response = await api.request(`/workflows/${id}/`, {
         method: "PATCH",

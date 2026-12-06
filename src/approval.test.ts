@@ -22,6 +22,9 @@ import {
 import { createServer } from "./server";
 import { createMockApi } from "./tools/test-helpers";
 
+/** 2025-era capabilities: none. The tests that need them use the 2026 envelope instead. */
+const noCapabilities = () => undefined;
+
 const SUMMARY = 'Email document 7 "Tax return 2025" to "someone@example.com"';
 const NOT_APPROVED = "Not approved — nothing was changed.";
 
@@ -159,6 +162,8 @@ describe("approval gate over a real client", () => {
       const refused = await call({ id: 1 });
       assert.equal(refused.isError, true);
       assert.match(text(refused), /confirm: true/);
+      assert.match(text(refused), /not a human check/);
+      assert.match(text(refused), /PAPERLESS_APPROVAL=ask/);
       const refusedFalse = await call({ id: 1, confirm: false });
       assert.equal(refusedFalse.isError, true);
       assert.deepEqual(runs, []);
@@ -199,7 +204,7 @@ describe("approval state can't be replayed", () => {
   }
 
   test("approval state for other arguments or another token is refused", async () => {
-    const gate = createApprovalGate("ask", "token-hash-a");
+    const gate = createApprovalGate("ask", "token-hash-a", noCapabilities);
     const retry = await retryWith(await prompt(gate, { id: 1 }));
 
     const otherArgs = await gate(retry, { tool: "send_thing", args: { id: 2 }, summary: [SUMMARY] });
@@ -208,11 +213,11 @@ describe("approval state can't be replayed", () => {
     const otherTool = await gate(retry, { tool: "other_tool", args: { id: 1 }, summary: [SUMMARY] });
     assert.ok(isInputRequiredResult(otherTool), "another tool gets a fresh prompt");
 
-    const otherToken = createApprovalGate("ask", "token-hash-b");
+    const otherToken = createApprovalGate("ask", "token-hash-b", noCapabilities);
     const fromOtherToken = await otherToken(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
     assert.ok(isInputRequiredResult(fromOtherToken), "another token gets a fresh prompt");
 
-    const noToken = createApprovalGate("ask");
+    const noToken = createApprovalGate("ask", undefined, noCapabilities);
     const fromNoToken = await noToken(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
     assert.ok(isInputRequiredResult(fromNoToken), "no token gets a fresh prompt");
 
@@ -221,13 +226,13 @@ describe("approval state can't be replayed", () => {
   });
 
   test("another server instance with the same token accepts the approval (stateless HTTP)", async () => {
-    const retry = await retryWith(await prompt(createApprovalGate("ask", "token-hash-a"), { id: 1 }));
-    const nextRequestsGate = createApprovalGate("ask", "token-hash-a");
+    const retry = await retryWith(await prompt(createApprovalGate("ask", "token-hash-a", noCapabilities), { id: 1 }));
+    const nextRequestsGate = createApprovalGate("ask", "token-hash-a", noCapabilities);
     assert.equal(await nextRequestsGate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
   });
 
   test("argument key order doesn't change what was approved", async () => {
-    const gate = createApprovalGate("ask");
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
     const retry = await retryWith(await prompt(gate, { a: 1, b: { c: 2, d: [3, 4] } }));
     assert.equal(
       await gate(retry, { tool: "send_thing", args: { b: { d: [3, 4], c: 2 }, a: 1 }, summary: [SUMMARY] }),
@@ -236,7 +241,7 @@ describe("approval state can't be replayed", () => {
   });
 
   test("a nonce can't be used twice", async () => {
-    const gate = createApprovalGate("ask");
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
     const retry = await retryWith(await prompt(gate, { id: 1 }));
     assert.equal(await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
     const replay = await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
@@ -244,7 +249,7 @@ describe("approval state can't be replayed", () => {
   });
 
   test("a declined nonce can't be accepted later", async () => {
-    const gate = createApprovalGate("ask");
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
     const first = await prompt(gate, { id: 1 });
     const decoded = await approvalStateVerify(first.requestState!, firstRound);
     const declined = {
@@ -257,7 +262,7 @@ describe("approval state can't be replayed", () => {
   });
 
   test("tampered state is rejected by the codec", async () => {
-    const gate = createApprovalGate("ask");
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
     const { requestState } = await prompt(gate, { id: 1 });
     const [version, body, mac] = requestState!.split(".");
     const payload = JSON.parse(Buffer.from(body, "base64url").toString());
@@ -267,13 +272,52 @@ describe("approval state can't be replayed", () => {
   });
 });
 
+describe("mode off", () => {
+  const ctx = {} as ServerContext;
+
+  test("returns an error result, not a throw, without confirm: true", async () => {
+    const gate = createApprovalGate("off");
+    for (const args of [{ id: 1 }, { id: 1, confirm: false }, undefined]) {
+      const result = (await gate(ctx, { tool: "send_thing", args, summary: [SUMMARY] })) as CallToolResult;
+      assert.equal(result.isError, true, JSON.stringify(args));
+      assert.match(text(result), /Nothing was changed\./);
+    }
+    assert.equal(await gate(ctx, { tool: "send_thing", args: { confirm: true }, summary: [SUMMARY] }), "approved");
+  });
+});
+
+describe("arguments the gate can't hash fail closed", () => {
+  const firstRound = {
+    mcpReq: { envelope: { [CLIENT_CAPABILITIES_META_KEY]: { elicitation: { form: {} } } }, requestState: () => undefined },
+  } as unknown as ServerContext;
+
+  test("a Date or class instance in the arguments throws instead of hashing as {}", async () => {
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
+    class Thing {
+      constructor(public id: number) {}
+    }
+    for (const value of [new Date(0), new Thing(1), new Map([[1, 2]])]) {
+      await assert.rejects(
+        gate(firstRound, { tool: "send_thing", args: { nested: [value] }, summary: [SUMMARY] }),
+        /plain/
+      );
+    }
+  });
+
+  test("plain objects, null-prototype objects and arrays still hash", async () => {
+    const gate = createApprovalGate("ask", undefined, noCapabilities);
+    const args = { a: [1, { b: null }], c: Object.assign(Object.create(null), { d: "x" }) };
+    assert.ok(isInputRequiredResult(await gate(firstRound, { tool: "send_thing", args, summary: [SUMMARY] })));
+  });
+});
+
 describe("which clients can be prompted", () => {
   const ctxWith = (capabilities: unknown) =>
     ({
       mcpReq: { envelope: { [CLIENT_CAPABILITIES_META_KEY]: capabilities }, requestState: () => undefined },
     }) as unknown as ServerContext;
   const ask = (capabilities: unknown) =>
-    createApprovalGate("ask")(ctxWith(capabilities), { tool: "send_thing", args: {}, summary: [SUMMARY] });
+    createApprovalGate("ask", undefined, noCapabilities)(ctxWith(capabilities), { tool: "send_thing", args: {}, summary: [SUMMARY] });
 
   test("a bare elicitation capability means form prompts", async () => {
     assert.ok(isInputRequiredResult(await ask({ elicitation: {} })));

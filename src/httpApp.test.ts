@@ -2,6 +2,8 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import express from "express";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import { createHttpApp, type HttpApp } from "./httpApp";
 
@@ -165,6 +167,79 @@ describe("createHttpApp — authenticated, stateless", () => {
       const res = await fetch(`${url}${path}`, { method: path === "/sse" ? "GET" : "POST" });
       assert.equal(res.status, 404, path);
     }
+  });
+});
+
+/**
+ * A 2026-era client over HTTP: the token on each request reaches the MCP
+ * server factory as its hash, and an approval given under one token is no
+ * good under another.
+ */
+describe("createHttpApp — approvals are bound to the caller's token", () => {
+  async function run(tokenForRound: (round: number) => string) {
+    const writes: string[] = [];
+    const paperlessApp = express();
+    paperlessApp.use((req, res) => {
+      if (req.method !== "GET") writes.push(`${req.method} ${req.path} ${req.headers.authorization}`);
+      res.json({ id: 7, title: "Tax return 2025" });
+    });
+    const paperless = await listen(paperlessApp);
+    const httpApp = createHttpApp({
+      baseUrl: `http://127.0.0.1:${(paperless.address() as { port: number }).port}`,
+      publicUrl: undefined,
+      allowedHosts: ["127.0.0.1"],
+      allowedOrigins: ["localhost"],
+      auth: { verify: async (token) => (token.startsWith("good") ? "valid" : "invalid") },
+    });
+    const server = await listen(httpApp.app);
+    const prompts: string[] = [];
+    let round = 0;
+    const client = new Client(
+      { name: "http-approval-test", version: "0" },
+      { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: "2026-07-28" } } }
+    );
+    client.setRequestHandler("elicitation/create", async (request) => {
+      prompts.push((request.params as { message: string }).message);
+      return { action: "accept", content: { approve: true } };
+    });
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`),
+      {
+        fetch: (url, init) => {
+          const isCall = typeof init?.body === "string" && init.body.includes('"tools/call"');
+          const token = isCall ? tokenForRound(round++) : "good-alice";
+          const headers = new Headers(init?.headers);
+          headers.set("Authorization", `Bearer ${token}`);
+          return fetch(url, { ...init, headers });
+        },
+      }
+    );
+    try {
+      await client.connect(transport);
+      assert.equal(client.getProtocolEra(), "modern");
+      const result = (await client.callTool({ name: "create_share_link", arguments: { document: 7 } })) as CallToolResult;
+      return { result, prompts, writes, rounds: round };
+    } finally {
+      await client.close();
+      await httpApp.shutdown();
+      await close(server);
+      await close(paperless);
+    }
+  }
+
+  test("same token: one prompt, then the call runs as that caller", async () => {
+    const { result, prompts, writes } = await run(() => "good-alice");
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(writes, ["POST /api/share_links/ Token good-alice"]);
+  });
+
+  test("an approval sent back under another token prompts again instead of running", async () => {
+    const { result, prompts, writes, rounds } = await run((n) => (n === 0 ? "good-alice" : "good-bob"));
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    assert.equal(prompts.length, 2, "alice's approval is not bob's");
+    assert.equal(rounds, 3);
+    assert.deepEqual(writes, ["POST /api/share_links/ Token good-bob"]);
   });
 });
 

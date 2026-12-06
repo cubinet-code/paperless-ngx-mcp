@@ -3,7 +3,18 @@ import { z } from "zod";
 import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnhancer";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { BulkEditParameters, Document } from "../api/types";
+import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
+import {
+  approvalConfirmField,
+  describeDocumentIds,
+  describeDocuments,
+  describeOutboundAction,
+  isOutboundAction,
+  LISTED_DOCUMENTS,
+  quoteAddresses,
+  type OutboundActionShape,
+} from "./utils/approvalSummary";
 import { CUSTOM_FIELD_QUERY_DESCRIPTION, CUSTOM_FIELD_VALUE_DESCRIPTION } from "./utils/descriptions";
 import { BULK_SELECTION_FILTER_KEYS } from "./utils/bulkFilters";
 import { arrayNotEmpty } from "./utils/empty";
@@ -63,10 +74,43 @@ const documentFieldsParam = z
 const withId = (fields?: readonly string[]) =>
   fields ? ["id", ...fields.filter((f) => f !== "id")] : undefined;
 
+/**
+ * What a bulk edit destroys or hands over, in plain words, when it asks for
+ * approval; undefined when it doesn't (run_workflow is judged by its actions).
+ */
+function destructiveBulkEdit(args: {
+  method: string;
+  delete_originals?: boolean;
+  delete_original?: boolean;
+}): string | undefined {
+  switch (args.method) {
+    case "delete":
+      return "Delete";
+    case "delete_pages":
+      return "Delete pages from";
+    case "set_permissions":
+      return "Change the owner and permissions of";
+    case "merge":
+      return args.delete_originals ? "Merge, then delete the originals of" : undefined;
+    case "split":
+      return args.delete_originals ? "Split, then delete the originals of" : undefined;
+    case "edit_pdf":
+      return args.delete_original ? "Edit the PDF, then delete the original of" : undefined;
+    case "remove_password":
+      return args.delete_original ? "Remove the PDF password, then delete the original of" : undefined;
+    default:
+      return undefined;
+  }
+}
+
+const documentCount = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
+const describeOwner = (owner: number | null) => (owner === null ? "no owner" : `user ${owner}`);
+
 export function registerDocumentTools(
   server: McpServer,
   api: PaperlessAPI,
-  fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY
+  fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY,
+  approval: ApprovalGate = createApprovalGate("off")
 ) {
   server.registerTool(
     "edit_documents_bulk",
@@ -197,12 +241,12 @@ export function registerDocumentTools(
           .boolean()
           .optional()
           .describe(
-            "Must be true when method is 'delete' to confirm destructive operation"
+            "Must be true when method is 'delete' to confirm destructive operation. Otherwise only used when approval prompts are off (PAPERLESS_APPROVAL=off); not a human check."
           ),
       }),
       annotations: Annotations.BULK_EDIT,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
       if (args.method === "delete") requireConfirm(args.confirm);
       const {
         documents,
@@ -253,7 +297,47 @@ export function registerDocumentTools(
         apiParameters.remove_custom_fields ??= [];
       }
 
+      // run_workflow asks when the workflow emails or calls webhooks.
+      let workflowName: string | undefined;
+      let outbound: OutboundActionShape[] = [];
+      if (method === "run_workflow" && rest.workflow !== undefined) {
+        const workflow = await api.request<{ name: string; actions?: OutboundActionShape[] }>(
+          `/workflows/${rest.workflow}/`
+        );
+        workflowName = workflow.name;
+        outbound = (workflow.actions ?? []).filter(isOutboundAction);
+      }
+      const destructive = destructiveBulkEdit(args);
+      const asks = destructive !== undefined || outbound.length > 0;
+
+      const ask = (count: number, documentLines: string[]) =>
+        approval(ctx, {
+          tool: "edit_documents_bulk",
+          args,
+          summary: [
+            ...(destructive
+              ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
+              : [
+                  `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. It sends documents out of Paperless:`,
+                  ...outbound.map(describeOutboundAction),
+                ]),
+            ...(all
+              ? [
+                  `Selected by filters: ${Object.entries(filters!)
+                    .map(([key, value]) => `${key} = ${quoteUntrusted(String(value))}`)
+                    .join(", ")}`,
+                  ...(excluded_documents?.length ? [`Except documents: ${excluded_documents.join(", ")}`] : []),
+                ]
+              : []),
+            ...documentLines,
+          ],
+        });
+
       if (!all) {
+        if (asks) {
+          const verdict = await ask(documents!.length, await describeDocumentIds(api, documents!));
+          if (verdict !== "approved") return verdict;
+        }
         const outcome = await awaitBulkTask(
           api,
           await api.bulkEditDocuments(documents!, method, apiParameters)
@@ -274,8 +358,13 @@ export function registerDocumentTools(
 
       // Preview the selection through the list endpoint: it rejects values it
       // can't parse with a 400, where bulk selection would silently drop them.
+      // When the change asks first, the preview also names the first documents.
       const preview = await api.getDocuments(
-        `?${buildQueryString({ ...filters!, page_size: 1, fields: "id" })}`
+        `?${buildQueryString({
+          ...filters!,
+          page_size: asks ? LISTED_DOCUMENTS : 1,
+          fields: asks ? "id,title" : "id",
+        })}`
       );
       if (preview.count === 0) {
         return {
@@ -286,6 +375,10 @@ export function registerDocumentTools(
             },
           ],
         };
+      }
+      if (asks) {
+        const verdict = await ask(preview.count, describeDocuments(preview.results ?? [], preview.count));
+        if (verdict !== "approved") return verdict;
       }
       const outcome = await awaitBulkTask(
         api,
@@ -663,11 +756,12 @@ export function registerDocumentTools(
           )
           .optional()
           .describe("Array of custom field values to assign"),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.UPDATE,
     },
-    withErrorHandling(async (args) => {
-      const { id, add_tags, remove_tags, ...updateData } = args;
+    withErrorHandling(async (args, ctx) => {
+      const { id, add_tags, remove_tags, confirm, ...updateData } = args;
       const deltaTags = add_tags !== undefined || remove_tags !== undefined;
       if (deltaTags && updateData.tags !== undefined) {
         throw new Error(
@@ -696,6 +790,21 @@ export function registerDocumentTools(
         };
       }
 
+      // A new owner decides who can see the document: ask first.
+      if (updateData.owner !== undefined) {
+        const current = await api.getDocument(id, ["id", "title", "owner"]);
+        if (current.owner !== updateData.owner) {
+          const verdict = await approval(ctx, {
+            tool: "update_document",
+            args,
+            summary: [
+              `Change the owner of document ${id} ${quoteUntrusted(current.title)}: ${describeOwner(current.owner)} → ${describeOwner(updateData.owner)}`,
+            ],
+          });
+          if (verdict !== "approved") return verdict;
+        }
+      }
+
       const response = await api.updateDocument(id, updateData as Partial<Document>);
 
       if (!tagChanges) return convertDocsWithNames(response, api);
@@ -721,11 +830,23 @@ export function registerDocumentTools(
           .boolean()
           .optional()
           .describe("Send the archive version (default: true)"),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
-      const { id, ...emailData } = args;
+    withErrorHandling(async (args, ctx) => {
+      const { id, confirm, ...emailData } = args;
+      const doc = await api.getDocument(id, ["id", "title"]);
+      const verdict = await approval(ctx, {
+        tool: "email_document",
+        args,
+        summary: [
+          `Email to: ${quoteAddresses(emailData.addresses)}`,
+          `Subject: ${quoteUntrusted(emailData.subject)}`,
+          `Document ${doc.id}: ${quoteUntrusted(doc.title)}`,
+        ],
+      });
+      if (verdict !== "approved") return verdict;
       const response = await api.request(`/documents/${id}/email/`, {
         method: "POST",
         body: JSON.stringify(emailData),

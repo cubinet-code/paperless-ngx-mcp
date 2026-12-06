@@ -117,6 +117,8 @@ describe("edit_documents_bulk — set_permissions", () => {
       },
       owner: 1,
       merge: true,
+      // set_permissions asks for approval; with the default (prompts off) gate that means confirm.
+      confirm: true,
     });
 
     const params = calls[0].parameters;
@@ -835,7 +837,15 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
   });
 
   test("run_workflow forwards workflow and filter_documents", async () => {
-    const { calls, api } = bulkEditCapture();
+    const { calls, api: bulkApi } = bulkEditCapture();
+    // The workflow is read first to see whether it emails or calls webhooks; this one doesn't.
+    const api = createMockApi({
+      bulkEditDocuments: bulkApi.bulkEditDocuments,
+      request: async (path: string) => {
+        assert.equal(path, "/workflows/9/");
+        return { id: 9, name: "Tagger", actions: [{ id: 1, type: 1, assign_tags: [2] }] };
+      },
+    });
     const { server, tools } = createMockServer();
     registerDocumentTools(server, api);
 

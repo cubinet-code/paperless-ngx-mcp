@@ -1,13 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
+import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
+import { approvalConfirmField, describeDocumentIds } from "./utils/approvalSummary";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
 import { paginationFields } from "./utils/schemas";
 
-export function registerShareLinkTools(server: McpServer, api: PaperlessAPI) {
+export function registerShareLinkTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  approval: ApprovalGate = createApprovalGate("off")
+) {
   server.registerTool(
     "list_share_links",
     {
@@ -59,13 +65,26 @@ export function registerShareLinkTools(server: McpServer, api: PaperlessAPI) {
           .enum(["archive", "original"])
           .optional()
           .describe("Which file version to share (default: archive)"),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...link } = args;
+      const doc = await api.getDocument(link.document, ["id", "title"]);
+      const verdict = await approval(ctx, {
+        tool: "create_share_link",
+        args,
+        summary: [
+          "Create a public share link (anyone with the link can download the file) for:",
+          `Document ${doc.id}: ${quoteUntrusted(doc.title)}`,
+          `Expires: ${link.expiration ? quoteUntrusted(link.expiration) : "never"}`,
+        ],
+      });
+      if (verdict !== "approved") return verdict;
       const response = await api.request("/share_links/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(link),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],
@@ -156,13 +175,25 @@ export function registerShareLinkTools(server: McpServer, api: PaperlessAPI) {
         document_ids: z.array(z.number()).min(1).describe("Documents to include"),
         expiration_days: z.number().int().min(1).nullable().optional().describe("Days until the link expires; omit or null for no expiry"),
         file_version: z.enum(["archive", "original"]).optional().describe("Which file of each document to include (default archive)"),
+        confirm: approvalConfirmField,
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...bundle } = args;
+      const verdict = await approval(ctx, {
+        tool: "create_share_link_bundle",
+        args,
+        summary: [
+          `Create one public share link (anyone with the link can download a ZIP) for ${bundle.document_ids.length} document(s):`,
+          ...(await describeDocumentIds(api, bundle.document_ids, bundle.document_ids.length)),
+          `Expires: ${bundle.expiration_days ? `in ${bundle.expiration_days} days` : "never"}`,
+        ],
+      });
+      if (verdict !== "approved") return verdict;
       const response = await api.request("/share_link_bundles/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(bundle),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],

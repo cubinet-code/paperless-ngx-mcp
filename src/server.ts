@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "./api/PaperlessAPI";
-import { APPROVAL_SERVER_OPTIONS, type ApprovalMode } from "./approval";
+import { APPROVAL_SERVER_OPTIONS, createApprovalGate, type ApprovalMode } from "./approval";
 import { registerCorrespondentTools } from "./tools/correspondents";
 import { registerCustomFieldTools } from "./tools/customFields";
 import { registerDocumentTools } from "./tools/documents";
@@ -37,7 +37,7 @@ export interface CreateServerOptions {
 export function createServer(
   api: PaperlessAPI,
   publicUrl: string | undefined,
-  { fileInput = DEFAULT_FILE_INPUT_POLICY }: CreateServerOptions = {}
+  { fileInput = DEFAULT_FILE_INPUT_POLICY, approval = "ask", tokenHash }: CreateServerOptions = {}
 ): McpServer {
   const server = new McpServer(
     { name: "paperless-ngx", version },
@@ -88,7 +88,11 @@ Quick tool-selection guide:
     }
   );
 
-  registerDocumentTools(server, api, fileInput);
+  // The gate for critical tools. 2025-era clients declared their capabilities
+  // at initialize, which only this server instance saw.
+  const gate = createApprovalGate(approval, tokenHash, () => server.server.getClientCapabilities());
+
+  registerDocumentTools(server, api, fileInput, gate);
   registerDocumentVersionTools(server, api, fileInput);
   registerTagTools(server, api);
   registerCorrespondentTools(server, api);
@@ -96,9 +100,9 @@ Quick tool-selection guide:
   registerCustomFieldTools(server, api);
   registerStoragePathTools(server, api);
   registerSavedViewTools(server, api);
-  registerShareLinkTools(server, api);
-  registerWorkflowTools(server, api);
-  registerMailTools(server, api);
+  registerShareLinkTools(server, api, gate);
+  registerWorkflowTools(server, api, gate);
+  registerMailTools(server, api, gate);
   registerSystemTools(server, api);
   registerPrompts(server);
 

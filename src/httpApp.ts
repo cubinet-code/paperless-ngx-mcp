@@ -64,8 +64,11 @@ export function createHttpApp({
         api = auth.insecureApi;
       } else {
         if (!ctx.authInfo) throw new Error("request reached the MCP handler without authentication");
+        const hash = ctx.authInfo.extra?.tokenHash;
+        // Approvals are bound to the caller's token; never serve without it.
+        if (typeof hash !== "string") throw new Error("request reached the MCP handler without a token hash");
         api = new PaperlessAPI(baseUrl, ctx.authInfo.token);
-        tokenHash = ctx.authInfo.extra?.tokenHash as string | undefined;
+        tokenHash = hash;
       }
       return createServer(api, publicUrl, { fileInput: { mode: "http" }, approval, tokenHash });
     },

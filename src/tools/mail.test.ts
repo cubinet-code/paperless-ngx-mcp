@@ -9,13 +9,16 @@ describe("mail tools", () => {
     let sent: unknown;
     const { server, tools } = createMockServer();
     registerMailTools(server, createMockApi({
-      request: async (_p: string, init: { body: string }) => {
-        sent = JSON.parse(init.body);
+      request: async (_p: string, init: { method?: string; body?: string } = {}) => {
+        // A new port asks for approval, which reads the stored account first.
+        if ((init.method ?? "GET") === "GET") return { id: 3, imap_server: "imap.example.com", imap_port: 993, username: "u" };
+        sent = JSON.parse(init.body!);
         return {};
       },
     }));
 
-    await tools.get("update_mail_account")!.callback({ id: 3, imap_port: 143 });
+    // With the default (prompts off) gate, approval means confirm: true; it isn't sent.
+    await tools.get("update_mail_account")!.callback({ id: 3, imap_port: 143, confirm: true });
 
     assert.deepEqual(sent, { imap_port: 143 });
   });

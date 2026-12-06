@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
+import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
+import { approvalConfirmField, quoteDestination } from "./utils/approvalSummary";
 import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
@@ -58,7 +60,26 @@ const mailRuleFields = {
   owner: z.number().nullable().optional(),
 };
 
-export function registerMailTools(server: McpServer, api: PaperlessAPI) {
+interface MailAccountTarget {
+  name?: string;
+  imap_server?: string;
+  imap_port?: number;
+  username?: string;
+}
+
+/** What a prompt about a mail account shows: where Paperless logs in, and as whom. Never the password. */
+const describeMailAccount = (account: MailAccountTarget) => [
+  `IMAP server ${quoteDestination(`${account.imap_server ?? ""}:${account.imap_port ?? ""}`)}, username ${quoteDestination(account.username ?? "")}`,
+];
+
+/** Paperless returns the password masked; an all-asterisk value sent back keeps the stored one. */
+const isMaskedPassword = (value: string) => /^\*+$/.test(value);
+
+export function registerMailTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  approval: ApprovalGate = createApprovalGate("off")
+) {
   server.registerTool(
     "list_mail_accounts",
     {
@@ -94,13 +115,20 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     "create_mail_account",
     {
       description: "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account.",
-      inputSchema: z.object(mailAccountFields),
+      inputSchema: z.object({ ...mailAccountFields, confirm: approvalConfirmField }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, ctx) => {
+      const { confirm, ...account } = args;
+      const verdict = await approval(ctx, {
+        tool: "create_mail_account",
+        args,
+        summary: [`Create mail account ${quoteUntrusted(account.name)} that logs in to:`, ...describeMailAccount(account)],
+      });
+      if (verdict !== "approved") return verdict;
       const response = await api.request("/mail_accounts/", {
         method: "POST",
-        body: JSON.stringify(args),
+        body: JSON.stringify(account),
       });
       return {
         content: [{ type: "text", text: JSON.stringify(response) }],
@@ -112,11 +140,36 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     "update_mail_account",
     {
       description: "Update fields on ONE mail account (PATCH — only fields you supply are changed). Omit password to keep the stored one.",
-      inputSchema: z.object({ id: z.number(), ...z.object(mailAccountFields).partial().shape }),
+      inputSchema: z.object({
+        id: z.number(),
+        ...z.object(mailAccountFields).partial().shape,
+        confirm: approvalConfirmField,
+      }),
       annotations: Annotations.UPDATE,
     },
-    withErrorHandling(async (args) => {
-      const { id, ...data } = args;
+    withErrorHandling(async (args, ctx) => {
+      const { id, confirm, ...data } = args;
+      // Where Paperless logs in and as whom: changing any of it asks first.
+      const newPassword = data.password !== undefined && !isMaskedPassword(data.password);
+      if (newPassword || data.imap_server !== undefined || data.imap_port !== undefined || data.username !== undefined) {
+        const stored = await api.request<MailAccountTarget>(`/mail_accounts/${id}/`);
+        const changed =
+          newPassword ||
+          (data.imap_server !== undefined && data.imap_server !== stored.imap_server) ||
+          (data.imap_port !== undefined && data.imap_port !== stored.imap_port) ||
+          (data.username !== undefined && data.username !== stored.username);
+        if (changed) {
+          const verdict = await approval(ctx, {
+            tool: "update_mail_account",
+            args,
+            summary: [
+              `Change the login of mail account ${quoteUntrusted(stored.name ?? String(id))}${newPassword ? ", including its password" : ""}. Paperless will log in to:`,
+              ...describeMailAccount({ ...stored, ...data }),
+            ],
+          });
+          if (verdict !== "approved") return verdict;
+        }
+      }
       const response = await api.request(`/mail_accounts/${id}/`, {
         method: "PATCH",
         body: JSON.stringify(data),
