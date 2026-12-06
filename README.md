@@ -357,7 +357,7 @@ url = "https://mcp-host.your-tailnet.ts.net/mcp"
 bearer_token_env_var = "PAPERLESS_TOKEN"
 ```
 
-Whether `tailscale serve` passes on the `*.ts.net` host name or `127.0.0.1`, both are accepted by the command above.
+`tailscale serve` passes the `*.ts.net` name on as the `Host` header, so `--allowedHosts` must list it: without it every request gets 403 `Invalid Host`. The first request after starting `tailscale serve` can take a few seconds while Tailscale fetches the HTTPS certificate.
 
 ## Error Handling
 
