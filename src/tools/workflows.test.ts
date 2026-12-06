@@ -227,6 +227,13 @@ describe("webhook header and param values are masked on read", () => {
     assert.deepEqual(getTextContent(await tools.get("get_workflow_action")!.callback({ id: 24 })), emailAction);
   });
 
+  test("the read tools say header and param values come back masked", () => {
+    const { tools } = setup({});
+    for (const name of ["get_workflow", "list_workflows", "get_workflow_action", "list_workflow_actions"]) {
+      assert.match(tools.get(name)!.description, /Webhook header and param values come back masked \(\*{10}\); sending the mask back keeps the stored value\./, name);
+    }
+  });
+
   test("update_workflow's description says what a replaced list does", () => {
     const { tools } = setup({});
     assert.match(tools.get("update_workflow")!.description, /Triggers and actions not included are deleted\./);

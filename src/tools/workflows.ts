@@ -254,6 +254,22 @@ function refuseMaskedWebhookValues(actions: OutboundActionShape[]): void {
   }
 }
 
+/**
+ * Paperless looks a settings `id` up without checking who owns it, so an action sent with another
+ * action's webhook/email id would rewrite that row (URL, recipient) for the other workflow too and
+ * keep its secret headers. Only the matched stored action's own settings id may be sent.
+ */
+function refuseForeignSettingsIds(action: OutboundActionShape, stored?: OutboundActionShape): void {
+  for (const field of ["webhook", "email"] as const) {
+    const id = action[field]?.id;
+    if (id != null && id !== stored?.[field]?.id) {
+      throw new Error(
+        `The ${field} settings id ${id} doesn't belong to this action. Pointing an action at settings that another action owns would change them for both, and send their stored header and param values to the new URL. Omit the id for a new action; to change those settings, edit the workflow that owns them directly.`
+      );
+    }
+  }
+}
+
 /** True when an incoming action is, or carries the settings of, an email or webhook action. */
 const mayBeOutbound = (action: OutboundActionShape) =>
   action.type === 3 || action.type === 4 || action.email != null || action.webhook != null;
@@ -266,7 +282,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "list_workflow_actions",
     {
-      description: "List all workflow actions with optional pagination.",
+      description: "List all workflow actions with optional pagination. Webhook header and param values come back masked (**********); sending the mask back keeps the stored value.",
       inputSchema: z.object(paginationFields),
       annotations: Annotations.READ,
     },
@@ -284,7 +300,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "get_workflow_action",
     {
-      description: "Get a specific workflow action by ID.",
+      description: "Get a specific workflow action by ID. Webhook header and param values come back masked (**********); sending the mask back keeps the stored value.",
       inputSchema: z.object({ id: z.number() }),
       annotations: Annotations.READ,
     },
@@ -311,6 +327,7 @@ export function registerWorkflowTools(
       const { confirm, ...action } = args;
       refuseMaskedPasswords([action]);
       refuseMaskedWebhookValues([action]);
+      refuseForeignSettingsIds(action);
       if (outboundChanges(action, undefined)) {
         const verdict = await approval(ctx, {
           tool: "create_workflow_action",
@@ -514,7 +531,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "list_workflows",
     {
-      description: "List workflows (each with its nested triggers and actions) with optional pagination. Filter by trigger_type (e.g. 5 for workflows you can run manually) or enabled.",
+      description: "List workflows (each with its nested triggers and actions) with optional pagination. Filter by trigger_type (e.g. 5 for workflows you can run manually) or enabled. Webhook header and param values come back masked (**********); sending the mask back keeps the stored value.",
       inputSchema: z.object({
         ...paginationFields,
         trigger_type: z.number().int().min(1).max(5).optional().describe("Only workflows with a trigger of this type (1=consumption started, 2=added, 3=updated, 4=scheduled, 5=manual)"),
@@ -536,7 +553,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "get_workflow",
     {
-      description: "Get one workflow by ID, including its full triggers and actions.",
+      description: "Get one workflow by ID, including its full triggers and actions. Webhook header and param values come back masked (**********); sending the mask back keeps the stored value.",
       inputSchema: z.object({ id: z.number() }),
       annotations: Annotations.READ,
     },
@@ -566,6 +583,7 @@ export function registerWorkflowTools(
       const { confirm, ...workflow } = args;
       refuseMaskedPasswords(workflow.actions);
       refuseMaskedWebhookValues(workflow.actions);
+      workflow.actions.forEach((action) => refuseForeignSettingsIds(action));
       const outbound = workflow.actions.filter((a) => outboundChanges(a, undefined));
       if (outbound.length > 0) {
         const verdict = await approval(ctx, {
@@ -615,6 +633,7 @@ export function registerWorkflowTools(
           action.id == null ? undefined : current.actions.find((a) => a.id === action.id);
         const actions = data.actions.map((action) => {
           const stored = storedAction(action);
+          refuseForeignSettingsIds(action, stored);
           // Settings sent without their id make Paperless create a fresh row and reset every omitted field.
           for (const field of ["webhook", "email"] as const) {
             const keptId = stored?.[field]?.id;
@@ -624,10 +643,11 @@ export function registerWorkflowTools(
               );
             }
           }
-          if (!stored?.webhook) refuseMaskedWebhookValues([action]);
           const restored = action.webhook
             ? { ...action, webhook: restoreMaskedWebhookValues(action.webhook, stored?.webhook) }
             : action;
+          // A mask that found no stored value to take its place (a renamed or new key) would be stored as asterisks.
+          refuseMaskedWebhookValues([restored]);
           if (!keepsStoredPasswords(action.passwords)) return restored;
           if (!stored) {
             throw new Error(

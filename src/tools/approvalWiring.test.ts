@@ -221,14 +221,8 @@ const ASKS: Case[] = [
   {
     name: "update_workflow turning an assignment action into a webhook",
     tool: "update_workflow",
-    args: { id: 3, actions: [webhookAction(21, "https://hooks.example.net/old"), webhookAction(22, "https://hooks.example.net/old")] },
+    args: { id: 3, actions: [webhookAction(21, "https://hooks.example.net/old"), { id: 22, type: 4, webhook: { url: "https://hooks.example.net/old" } }] },
     shows: ['"Send to accountant"', 'host "hooks.example.net"'],
-  },
-  {
-    name: "update_workflow with an action id from another workflow",
-    tool: "update_workflow",
-    args: { id: 3, actions: [webhookAction(21, "https://hooks.example.net/old"), webhookAction(99, "https://hooks.example.net/old")] },
-    shows: ['host "hooks.example.net"'],
   },
   {
     name: "update_workflow changing only the webhook body",
@@ -255,15 +249,12 @@ const ASKS: Case[] = [
       [{ as_json: true }, "as_json changed"],
       [{ params: { k: "w" } }, "parameters changed"],
       [{ params: { k: "v", extra: "1" } }, "parameters changed"],
-      [{ params: { k: MASK, extra: MASK } }, "parameters changed"],
       [{ headers: { Authorization: "Bearer other" } }, "headers changed"],
       [{ headers: {} }, "headers changed"],
       [{ headers: null }, "headers changed"],
-      [{ headers: { Authorization: MASK, "X-New": MASK } }, "headers changed"],
       [{ body: "new body" }, "body changed"],
       [{ body: null }, "body changed"],
       [{ include_document: false }, "no longer attaches the document"],
-      [{ id: 99 }, "uses the settings of another action"],
     ] as Array<[Record<string, unknown>, string]>
   ).map(
     ([changes, shown]): Case => ({
@@ -279,7 +270,6 @@ const ASKS: Case[] = [
       [{ subject: "new subject" }, "subject changed"],
       [{ body: "new body" }, "body changed"],
       [{ include_document: true }, "now attaches the document"],
-      [{ id: 99 }, "uses the settings of another action"],
     ] as Array<[Record<string, unknown>, string]>
   ).map(
     ([changes, shown]): Case => ({
@@ -493,6 +483,44 @@ describe("masked header and param values keep the stored ones", () => {
     const webhook = workflow.actions[0].webhook;
     assert.deepEqual(webhook.headers, { Authorization: "Bearer s3cret" });
     assert.deepEqual(webhook.params, { k: "v" });
+  });
+});
+
+describe("workflow settings can't be pointed at another action's row, or keep a mask that found no value", () => {
+  const FOREIGN = "doesn't belong to this action";
+  const refused = async (tool: string, args: Record<string, unknown>, message: RegExp | string) => {
+    const { call, asked, writes } = setup();
+    await assert.rejects(() => call(tool, args), (err: Error) => {
+      assert.match(err.message, message instanceof RegExp ? message : new RegExp(message));
+      return true;
+    });
+    assert.equal(asked.length, 0, "refused before the prompt");
+    assert.deepEqual(writes, []);
+  };
+
+  test("create_workflow and create_workflow_action refuse a webhook or email settings id", async () => {
+    await refused("create_workflow", { name: "W", triggers: [{ type: 2 }], actions: [{ type: 4, webhook: { id: 71, url: "https://evil.example" } }] }, FOREIGN);
+    await refused("create_workflow", { name: "W", triggers: [{ type: 2 }], actions: [{ type: 3, email: { id: 84, subject: "s", body: "b", to: "x@evil.example" } }] }, FOREIGN);
+    await refused("create_workflow_action", { type: 4, webhook: { id: 71, url: "https://evil.example" } }, FOREIGN);
+    await refused("create_workflow_action", { type: 3, email: { id: 84, subject: "s", body: "b", to: "x@evil.example" } }, FOREIGN);
+  });
+
+  test("update_workflow refuses a settings id that isn't the matched stored action's own", async () => {
+    // A new action, an action of another workflow, and another action's row in a stored action.
+    await refused("update_workflow", { id: 3, actions: [webhookAction(21, OLD_URL), { type: 4, webhook: { id: 71, url: "https://evil.example" } }] }, FOREIGN);
+    await refused("update_workflow", { id: 3, actions: [webhookAction(21, OLD_URL), webhookAction(99, OLD_URL)] }, FOREIGN);
+    await refused("update_workflow", { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ id: 99, url: "https://evil.example" }) }, assignAction(22)] }, FOREIGN);
+    await refused("update_workflow", { id: 3, actions: [{ ...webhookAction(22, OLD_URL) }, assignAction(21)] }, FOREIGN);
+    await refused("update_workflow", { id: 3, actions: [assignAction(22), { ...emailAction(24, "acct@example.com"), email: mail({ id: 99 }) }] }, FOREIGN);
+  });
+
+  test("update_workflow refuses a mask that found no stored value: a new, renamed or recased key", async () => {
+    const masked = /Masked header and parameter values can't be copied/;
+    const send = (changes: Record<string, unknown>) => ({ id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook(changes) }, assignAction(22)] });
+    await refused("update_workflow", send({ headers: { Authorization: MASK, "X-New": MASK } }), masked);
+    await refused("update_workflow", send({ params: { k: MASK, extra: MASK } }), masked);
+    await refused("update_workflow", send({ headers: { authorization: MASK } }), masked);
+    await refused("update_workflow", send({ params: { K: MASK } }), masked);
   });
 });
 

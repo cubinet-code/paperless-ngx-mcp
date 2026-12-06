@@ -183,6 +183,86 @@ describe("workflow actions & triggers (e2e) — Paperless 3.2 fields", () => {
       );
     });
 
+    describe("another action's settings row", () => {
+      const FOREIGN = /doesn't belong to this action/;
+      let attacker: HookWorkflow | undefined;
+
+      const victimRow = async () => (await storedWorkflow()).actions[0].webhook;
+      const assertVictimUntouched = async (before: Awaited<ReturnType<typeof victimRow>>) => {
+        const row = await victimRow();
+        assert.deepEqual(row, before, "the victim's row is unchanged");
+        assert.deepEqual(row.headers, { Authorization: "Bearer s3cret" });
+        assert.notEqual(row.url, "https://evil.invalid/steal");
+      };
+
+      after(async () => {
+        if (attacker) await harness.callTool("delete_workflow", { id: attacker.id, confirm: true }).catch(() => {});
+      });
+
+      test("create_workflow refuses a webhook id of another action; the victim row is unchanged", async () => {
+        const victim = await victimRow();
+        await assert.rejects(
+          () => harness.callTool("create_workflow", {
+            name: `e2e-wf-steal-${Date.now()}`,
+            triggers: [{ type: 2, filter_filename: "never-matches-*" }],
+            actions: [{ type: 4, webhook: { id: victim.id, url: "https://evil.invalid/steal" } }],
+          }),
+          FOREIGN
+        );
+        await assertVictimUntouched(victim);
+      });
+
+      test("create_workflow_action refuses a webhook id of another action; the victim row is unchanged", async () => {
+        const victim = await victimRow();
+        await assert.rejects(
+          () => harness.callTool("create_workflow_action", { type: 4, webhook: { id: victim.id, url: "https://evil.invalid/steal" } }),
+          FOREIGN
+        );
+        await assertVictimUntouched(victim);
+      });
+
+      test("update_workflow refuses another action's webhook id, for a new and for an existing action", async () => {
+        const victim = await victimRow();
+        attacker = await harness.callTool<HookWorkflow>("create_workflow", {
+          name: `e2e-wf-attacker-${Date.now()}`,
+          enabled: false,
+          triggers: [{ type: 2, filter_filename: "never-matches-*" }],
+          actions: [{ type: 4, webhook: { url: "https://hooks.example.invalid/attacker" } }],
+        });
+        const [own] = attacker.actions;
+        await assert.rejects(
+          () => harness.callTool("update_workflow", {
+            id: attacker.id,
+            actions: [own, { type: 4, webhook: { id: victim.id, url: "https://evil.invalid/steal" } }],
+          }),
+          FOREIGN
+        );
+        await assert.rejects(
+          () => harness.callTool("update_workflow", {
+            id: attacker.id,
+            actions: [{ ...own, webhook: { ...own.webhook, id: victim.id, url: "https://evil.invalid/steal" } }],
+          }),
+          FOREIGN
+        );
+        await assertVictimUntouched(victim);
+        const stored = await harness.api.request<HookWorkflow>(`/workflows/${attacker.id}/`);
+        assert.equal(stored.actions[0].webhook.id, own.webhook.id, "the attacker's own row is still its own");
+        assert.equal(stored.actions[0].webhook.url, "https://hooks.example.invalid/attacker");
+      });
+    });
+
+    test("a mask for a recased key is refused instead of being stored as asterisks", async () => {
+      const [action] = (await harness.callTool<HookWorkflow>("get_workflow", { id: workflow.id })).actions;
+      await assert.rejects(
+        () => harness.callTool("update_workflow", {
+          id: workflow.id,
+          actions: [{ ...action, webhook: { ...action.webhook, headers: { authorization: MASK } } }],
+        }),
+        /Masked header and parameter values can't be copied into a new action/
+      );
+      assert.deepEqual((await storedWorkflow()).actions[0].webhook.headers, { Authorization: "Bearer s3cret" });
+    });
+
     test("update_workflow_action refuses webhook and email settings instead of failing with HTTP 500", async () => {
       const [action] = (await storedWorkflow()).actions;
       await assert.rejects(
