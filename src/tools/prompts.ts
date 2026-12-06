@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 export function registerPrompts(server: McpServer) {
@@ -8,12 +8,12 @@ export function registerPrompts(server: McpServer) {
       title: "Triage inbox",
       description:
         "Scan inbox documents, propose metadata (correspondent, document type, tags) preferring existing items, and apply only after explicit user confirmation.",
-      argsSchema: {
+      argsSchema: z.object({
         limit: z
           .string()
           .optional()
           .describe("Max number of inbox documents to triage in one pass (default: 25)"),
-      },
+      }),
     },
     ({ limit }) => {
       const max = limit && /^\d+$/.test(limit) ? parseInt(limit, 10) : 25;

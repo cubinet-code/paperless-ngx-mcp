@@ -1,17 +1,16 @@
-import { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp";
-import { ZodRawShape } from "zod";
+import { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 
-export const withErrorHandling = <Args extends ZodRawShape>(
-  cb: ToolCallback<Args>
-): ToolCallback<Args> => {
-  return (async (args, extra) => {
+export const withErrorHandling = <Args>(
+  cb: (args: Args, ctx: ServerContext) => Promise<CallToolResult>
+): ((args: Args, ctx: ServerContext) => Promise<CallToolResult>) => {
+  return async (args, ctx) => {
     try {
-      return await cb(args, extra);
+      return await cb(args, ctx);
     } catch (err: unknown) {
       if (err instanceof Error) {
         throw err;
       }
       throw new Error(String(err));
     }
-  }) as ToolCallback<Args>;
+  };
 };

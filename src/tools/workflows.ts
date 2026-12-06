@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { Annotations } from "./utils/annotations";
@@ -218,11 +218,13 @@ function refuseMaskedPasswords(actions: MaskableAction[]): void {
 }
 
 export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
-  server.tool(
+  server.registerTool(
     "list_workflow_actions",
-    "List all workflow actions with optional pagination.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List all workflow actions with optional pagination.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -234,11 +236,13 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_workflow_action",
-    "Get a specific workflow action by ID.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get a specific workflow action by ID.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/workflow_actions/${args.id}/`);
       return {
@@ -247,14 +251,16 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_workflow_action",
-    "Create ONE standalone workflow action. On its own an action does nothing, and Paperless deletes actions that belong to no workflow whenever any workflow is updated. To build an automation, use create_workflow with the actions inline; to change an action inside a workflow, use update_workflow (or update_workflow_action with the action id from get_workflow).",
     {
-      type: workflowActionType,
-      ...workflowActionFields,
+      description: "Create ONE standalone workflow action. On its own an action does nothing, and Paperless deletes actions that belong to no workflow whenever any workflow is updated. To build an automation, use create_workflow with the actions inline; to change an action inside a workflow, use update_workflow (or update_workflow_action with the action id from get_workflow).",
+      inputSchema: z.object({
+        type: workflowActionType,
+        ...workflowActionFields,
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       refuseMaskedPasswords([args]);
       const response = await api.request("/workflow_actions/", {
@@ -267,15 +273,17 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_workflow_action",
-    "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. To change the actions of a whole workflow, see update_workflow.",
     {
-      id: z.number(),
-      type: workflowActionType.optional(),
-      ...workflowActionFields,
+      description: "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. To change the actions of a whole workflow, see update_workflow.",
+      inputSchema: z.object({
+        id: z.number(),
+        type: workflowActionType.optional(),
+        ...workflowActionFields,
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       if (keepsStoredPasswords(data.passwords)) {
@@ -294,16 +302,18 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_workflow_action",
-    "⚠️ DESTRUCTIVE: Permanently delete a workflow action.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a workflow action.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/workflow_actions/${args.id}/`, {
@@ -313,11 +323,13 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_workflow_triggers",
-    "List all workflow triggers with optional pagination.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List all workflow triggers with optional pagination.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -329,11 +341,13 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_workflow_trigger",
-    "Get a specific workflow trigger by ID.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get a specific workflow trigger by ID.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/workflow_triggers/${args.id}/`);
       return {
@@ -342,14 +356,16 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_workflow_trigger",
-    "Create ONE standalone workflow trigger. On its own a trigger does nothing, and Paperless deletes triggers that belong to no workflow whenever any workflow is updated. To build an automation, use create_workflow with the triggers inline; to change a trigger inside a workflow, use update_workflow (or update_workflow_trigger with the trigger id from get_workflow).",
     {
-      type: workflowTriggerType,
-      ...workflowTriggerFields,
+      description: "Create ONE standalone workflow trigger. On its own a trigger does nothing, and Paperless deletes triggers that belong to no workflow whenever any workflow is updated. To build an automation, use create_workflow with the triggers inline; to change a trigger inside a workflow, use update_workflow (or update_workflow_trigger with the trigger id from get_workflow).",
+      inputSchema: z.object({
+        type: workflowTriggerType,
+        ...workflowTriggerFields,
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const response = await api.request("/workflow_triggers/", {
         method: "POST",
@@ -361,15 +377,17 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_workflow_trigger",
-    "Update fields on ONE workflow trigger (PATCH — only fields you supply are changed). Use get_workflow_trigger first to see its current shape.",
     {
-      id: z.number(),
-      type: workflowTriggerType.optional(),
-      ...workflowTriggerFields,
+      description: "Update fields on ONE workflow trigger (PATCH — only fields you supply are changed). Use get_workflow_trigger first to see its current shape.",
+      inputSchema: z.object({
+        id: z.number(),
+        type: workflowTriggerType.optional(),
+        ...workflowTriggerFields,
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       const response = await api.request(`/workflow_triggers/${id}/`, {
@@ -382,16 +400,18 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_workflow_trigger",
-    "⚠️ DESTRUCTIVE: Permanently delete a workflow trigger.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a workflow trigger.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/workflow_triggers/${args.id}/`, {
@@ -401,11 +421,13 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_workflows",
-    "List workflows (each with its nested triggers and actions) with optional pagination.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List workflows (each with its nested triggers and actions) with optional pagination.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -417,11 +439,13 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_workflow",
-    "Get one workflow by ID, including its full triggers and actions.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get one workflow by ID, including its full triggers and actions.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/workflows/${args.id}/`);
       return {
@@ -430,17 +454,19 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_workflow",
-    "Create a complete workflow — the automation Paperless actually runs — with its triggers and actions in one call. The workflow runs its actions in order whenever ANY of its triggers matches. Example: strip PDF passwords from API uploads = triggers [{type: 2, sources: [2]}] + actions [{type: 5, passwords: [\"secret\"]}]. Triggers and actions are given as full objects (same fields as create_workflow_trigger / create_workflow_action). Paperless rejects a remote OCR action (7) without a consumption-started trigger (1), and an apply-AI-suggestions action (8) with only consumption-started triggers.",
     {
-      name: z.string().min(1).max(256),
-      order: z.number().int().optional().describe("Run order relative to other workflows (lower runs first)"),
-      enabled: z.boolean().optional().describe("Default true"),
-      triggers: z.array(newTriggerInput).min(1).describe("New triggers (any id is ignored)"),
-      actions: z.array(newActionInput).min(1).describe("New actions (any id is ignored)"),
+      description: "Create a complete workflow — the automation Paperless actually runs — with its triggers and actions in one call. The workflow runs its actions in order whenever ANY of its triggers matches. Example: strip PDF passwords from API uploads = triggers [{type: 2, sources: [2]}] + actions [{type: 5, passwords: [\"secret\"]}]. Triggers and actions are given as full objects (same fields as create_workflow_trigger / create_workflow_action). Paperless rejects a remote OCR action (7) without a consumption-started trigger (1), and an apply-AI-suggestions action (8) with only consumption-started triggers.",
+      inputSchema: z.object({
+        name: z.string().min(1).max(256),
+        order: z.number().int().optional().describe("Run order relative to other workflows (lower runs first)"),
+        enabled: z.boolean().optional().describe("Default true"),
+        triggers: z.array(newTriggerInput).min(1).describe("New triggers (any id is ignored)"),
+        actions: z.array(newActionInput).min(1).describe("New actions (any id is ignored)"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       refuseMaskedPasswords(args.actions);
       const response = await api.request("/workflows/", {
@@ -453,18 +479,20 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_workflow",
-    "Update ONE workflow (PATCH). name/order/enabled change only when passed. ⚠️ `triggers` and `actions`, when passed, REPLACE the workflow's whole list: entries with an `id` update that existing item, entries without an `id` are created, and existing items you leave out are DELETED. To edit one action, call get_workflow first and send back the complete list with your change.",
     {
-      id: z.number(),
-      name: z.string().min(1).max(256).optional(),
-      order: z.number().int().optional(),
-      enabled: z.boolean().optional(),
-      triggers: z.array(nestedTriggerInput).optional(),
-      actions: z.array(nestedActionInput).optional(),
+      description: "Update ONE workflow (PATCH). name/order/enabled change only when passed. ⚠️ `triggers` and `actions`, when passed, REPLACE the workflow's whole list: entries with an `id` update that existing item, entries without an `id` are created, and existing items you leave out are DELETED. To edit one action, call get_workflow first and send back the complete list with your change.",
+      inputSchema: z.object({
+        id: z.number(),
+        name: z.string().min(1).max(256).optional(),
+        order: z.number().int().optional(),
+        enabled: z.boolean().optional(),
+        triggers: z.array(nestedTriggerInput).optional(),
+        actions: z.array(nestedActionInput).optional(),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       if (data.actions?.some((a) => keepsStoredPasswords(a.passwords))) {
@@ -490,16 +518,18 @@ export function registerWorkflowTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_workflow",
-    "⚠️ DESTRUCTIVE: Permanently delete a workflow. Documents it already processed are not changed.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a workflow. Documents it already processed are not changed.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/workflows/${args.id}/`, { method: "DELETE" });

@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnhancer";
 import { PaperlessAPI } from "../api/PaperlessAPI";
@@ -58,129 +58,131 @@ const withId = (fields?: readonly string[]) =>
   fields ? ["id", ...fields.filter((f) => f !== "id")] : undefined;
 
 export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
-  server.tool(
+  server.registerTool(
     "edit_documents_bulk",
-    "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine.",
     {
-      documents: z
-        .array(z.number())
-        .optional()
-        .describe("Document IDs to change. Omit when selecting with all + filters."),
-      all: z
-        .boolean()
-        .optional()
-        .describe("Select every document matching `filters` instead of listing IDs"),
-      filters: z
-        .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-        .optional()
-        .describe("With all=true (required then): Paperless document filters, e.g. {\"correspondent__id\": 12}, {\"tags__id__all\": \"3,4\"}, {\"document_type__id\": 5}, {\"title_content\": \"invoice\"}. Not list_documents' tool arguments: use correspondent__id, not correspondent. Unknown keys are refused."),
-      excluded_documents: z
-        .array(z.number())
-        .optional()
-        .describe("With all=true: IDs to leave out of the selection"),
-      method: z.enum([
-        "set_correspondent",
-        "set_document_type",
-        "set_storage_path",
-        "add_tag",
-        "remove_tag",
-        "modify_tags",
-        "modify_custom_fields",
-        "delete",
-        "reprocess",
-        "set_permissions",
-        "merge",
-        "split",
-        "rotate",
-        "delete_pages",
-        "edit_pdf",
-        "remove_password",
-      ]),
-      correspondent: z.number().optional(),
-      document_type: z.number().optional(),
-      storage_path: z.number().optional(),
-      tag: z.number().optional(),
-      add_tags: z.array(z.number()).optional().transform(arrayNotEmpty),
-      remove_tags: z.array(z.number()).optional().transform(arrayNotEmpty),
-      add_custom_fields: z
-        .array(
-          z.object({
-            field: z.number(),
-            value: z
-              .union([
-                z.string(),
-                z.number(),
-                z.boolean(),
-                z.array(z.number()),
-                z.null(),
-              ])
-              .describe(CUSTOM_FIELD_VALUE_DESCRIPTION),
-          })
-        )
-        .optional()
-        .transform(arrayNotEmpty),
-      remove_custom_fields: z
-        .array(z.number())
-        .optional()
-        .transform(arrayNotEmpty),
-      set_permissions: permissionsSchema.describe(
-        "Permission grants for set_permissions method. view/change each take user and group ID lists."
-      ),
-      owner: z
-        .number()
-        .nullable()
-        .optional()
-        .describe("Owner user ID for set_permissions method (null clears the owner)."),
-      merge: z
-        .boolean()
-        .optional()
-        .describe(
-          "When true with set_permissions, merges with existing permissions instead of replacing."
+      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine.",
+      inputSchema: z.object({
+        documents: z
+          .array(z.number())
+          .optional()
+          .describe("Document IDs to change. Omit when selecting with all + filters."),
+        all: z
+          .boolean()
+          .optional()
+          .describe("Select every document matching `filters` instead of listing IDs"),
+        filters: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+          .optional()
+          .describe("With all=true (required then): Paperless document filters, e.g. {\"correspondent__id\": 12}, {\"tags__id__all\": \"3,4\"}, {\"document_type__id\": 5}, {\"title_content\": \"invoice\"}. Not list_documents' tool arguments: use correspondent__id, not correspondent. Unknown keys are refused."),
+        excluded_documents: z
+          .array(z.number())
+          .optional()
+          .describe("With all=true: IDs to leave out of the selection"),
+        method: z.enum([
+          "set_correspondent",
+          "set_document_type",
+          "set_storage_path",
+          "add_tag",
+          "remove_tag",
+          "modify_tags",
+          "modify_custom_fields",
+          "delete",
+          "reprocess",
+          "set_permissions",
+          "merge",
+          "split",
+          "rotate",
+          "delete_pages",
+          "edit_pdf",
+          "remove_password",
+        ]),
+        correspondent: z.number().optional(),
+        document_type: z.number().optional(),
+        storage_path: z.number().optional(),
+        tag: z.number().optional(),
+        add_tags: z.array(z.number()).optional().transform(arrayNotEmpty),
+        remove_tags: z.array(z.number()).optional().transform(arrayNotEmpty),
+        add_custom_fields: z
+          .array(
+            z.object({
+              field: z.number(),
+              value: z
+                .union([
+                  z.string(),
+                  z.number(),
+                  z.boolean(),
+                  z.array(z.number()),
+                  z.null(),
+                ])
+                .describe(CUSTOM_FIELD_VALUE_DESCRIPTION),
+            })
+          )
+          .optional()
+          .transform(arrayNotEmpty),
+        remove_custom_fields: z
+          .array(z.number())
+          .optional()
+          .transform(arrayNotEmpty),
+        set_permissions: permissionsSchema.describe(
+          "Permission grants for set_permissions method. view/change each take user and group ID lists."
         ),
-      operations: z
-        .array(
-          z.object({
-            page: z.number(),
-            rotate: z.number().optional(),
-            doc: z.number().optional(),
-          })
-        )
-        .optional()
-        .describe(
-          "Per-page operations for edit_pdf method. Each entry: {page, rotate?, doc?}."
-        ),
-      update_document: z
-        .boolean()
-        .optional()
-        .describe("edit_pdf / remove_password: store the result as a new version of the same document instead of creating a new document (default false)."),
-      include_metadata: z
-        .boolean()
-        .optional()
-        .describe("edit_pdf / remove_password: copy metadata to the new document (default true)."),
-      password: z
-        .string()
-        .optional()
-        .describe("remove_password: the PDF's password"),
-      delete_original: z
-        .boolean()
-        .optional()
-        .describe("remove_password / edit_pdf: delete the original after writing a separate new document (ignored with update_document=true)"),
-      remote_ocr: z
-        .boolean()
-        .optional()
-        .describe("reprocess: OCR with the remote OCR engine configured in Paperless instead of the local one (default false)"),
-      metadata_document_id: z.number().optional(),
-      delete_originals: z.boolean().optional(),
-      pages: z.string().optional(),
-      degrees: z.number().optional(),
-      confirm: z
-        .boolean()
-        .optional()
-        .describe(
-          "Must be true when method is 'delete' to confirm destructive operation"
-        ),
+        owner: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("Owner user ID for set_permissions method (null clears the owner)."),
+        merge: z
+          .boolean()
+          .optional()
+          .describe(
+            "When true with set_permissions, merges with existing permissions instead of replacing."
+          ),
+        operations: z
+          .array(
+            z.object({
+              page: z.number(),
+              rotate: z.number().optional(),
+              doc: z.number().optional(),
+            })
+          )
+          .optional()
+          .describe(
+            "Per-page operations for edit_pdf method. Each entry: {page, rotate?, doc?}."
+          ),
+        update_document: z
+          .boolean()
+          .optional()
+          .describe("edit_pdf / remove_password: store the result as a new version of the same document instead of creating a new document (default false)."),
+        include_metadata: z
+          .boolean()
+          .optional()
+          .describe("edit_pdf / remove_password: copy metadata to the new document (default true)."),
+        password: z
+          .string()
+          .optional()
+          .describe("remove_password: the PDF's password"),
+        delete_original: z
+          .boolean()
+          .optional()
+          .describe("remove_password / edit_pdf: delete the original after writing a separate new document (ignored with update_document=true)"),
+        remote_ocr: z
+          .boolean()
+          .optional()
+          .describe("reprocess: OCR with the remote OCR engine configured in Paperless instead of the local one (default false)"),
+        metadata_document_id: z.number().optional(),
+        delete_originals: z.boolean().optional(),
+        pages: z.string().optional(),
+        degrees: z.number().optional(),
+        confirm: z
+          .boolean()
+          .optional()
+          .describe(
+            "Must be true when method is 'delete' to confirm destructive operation"
+          ),
+      }),
+      annotations: Annotations.BULK_EDIT,
     },
-    Annotations.BULK_EDIT,
     withErrorHandling(async (args) => {
       if (args.method === "delete") requireConfirm(args.confirm);
       const {
@@ -278,37 +280,39 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "post_document",
-    "Upload a new document file (PDF, image, etc.) to Paperless-NGX with optional metadata. Upload is asynchronous: by default returns a task UUID (use list_tasks to track consumer progress) — the actual document ID is assigned only after the consumer has processed the file. Set poll=true to wait for the consumer to finish and return the final result (the new document_id on success, or the consumer error on failure) in a single call. Optional metadata: title, created (date), correspondent, document_type, storage_path, tags, archive_serial_number, custom_fields.",
     {
-      file: z.string().describe(FILE_INPUT_DESCRIPTION),
-      filename: z.string().describe("Original filename including extension (e.g. 'invoice.pdf')"),
-      title: z.string().optional(),
-      created: z.string().optional(),
-      correspondent: z.number().optional(),
-      document_type: z.number().optional(),
-      storage_path: z.number().optional(),
-      tags: z.array(z.number()).optional(),
-      archive_serial_number: z.number().optional(),
-      custom_fields: z.array(z.number()).optional(),
-      poll: z
-        .boolean()
-        .optional()
-        .describe(
-          "If true, wait for the consumer to finish and return the final task status, the new document_id (on success), or the consumer error (on failure) — instead of just the task UUID. Default false (returns immediately)."
-        ),
-      poll_timeout_seconds: z
-        .number()
-        .int()
-        .min(1)
-        .max(300)
-        .optional()
-        .describe(
-          "When poll=true, max seconds to wait before returning the still-in-progress status (default 30). Increase for large scans where OCR is slow."
-        ),
+      description: "Upload a new document file (PDF, image, etc.) to Paperless-NGX with optional metadata. Upload is asynchronous: by default returns a task UUID (use list_tasks to track consumer progress) — the actual document ID is assigned only after the consumer has processed the file. Set poll=true to wait for the consumer to finish and return the final result (the new document_id on success, or the consumer error on failure) in a single call. Optional metadata: title, created (date), correspondent, document_type, storage_path, tags, archive_serial_number, custom_fields.",
+      inputSchema: z.object({
+        file: z.string().describe(FILE_INPUT_DESCRIPTION),
+        filename: z.string().describe("Original filename including extension (e.g. 'invoice.pdf')"),
+        title: z.string().optional(),
+        created: z.string().optional(),
+        correspondent: z.number().optional(),
+        document_type: z.number().optional(),
+        storage_path: z.number().optional(),
+        tags: z.array(z.number()).optional(),
+        archive_serial_number: z.number().optional(),
+        custom_fields: z.array(z.number()).optional(),
+        poll: z
+          .boolean()
+          .optional()
+          .describe(
+            "If true, wait for the consumer to finish and return the final task status, the new document_id (on success), or the consumer error (on failure) — instead of just the task UUID. Default false (returns immediately)."
+          ),
+        poll_timeout_seconds: z
+          .number()
+          .int()
+          .min(1)
+          .max(300)
+          .optional()
+          .describe(
+            "When poll=true, max seconds to wait before returning the still-in-progress status (default 30). Increase for large scans where OCR is slow."
+          ),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const { file, filename, poll, poll_timeout_seconds, ...metadata } = args;
       const document = await readFileInput(file);
@@ -359,36 +363,38 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_documents",
-    "List and filter documents by fields such as title, correspondent, document type, tag, storage path, creation date, and more. IMPORTANT: For queries like 'the last 3 contributions' or when searching by tag, correspondent, document type, or storage path, you should FIRST look up the correct ID — get_filing_options returns every tag, correspondent, document type and storage path in one call (or use list_tags / list_correspondents / list_document_types / list_storage_paths) — and then use that ID as a filter here. Only use the 'search' argument for free-text search when no specific field applies. Using the correct ID filter will yield much more accurate results. Note: Document content is excluded from results by default. Use 'get_document_content' to retrieve content when needed. To find near-duplicates of one document use more_like_id; to list everything Paperless has flagged as a duplicate use has_duplicates=true.",
     {
-      ...paginationFields,
-      ids: z
-        .array(z.number())
-        .min(1)
-        .optional()
-        .describe("Only these document IDs — read several known documents in one call"),
-      fields: documentFieldsParam,
-      search: z
-        .string()
-        .optional()
-        .describe("Case-insensitive substring match on title, correspondent name and content, read straight from the database (always current, unranked); every word must appear. For ranked full-text search with query syntax use search_documents."),
-      correspondent: z.number().optional(),
-      document_type: z.number().optional(),
-      tag: z.number().optional(),
-      storage_path: z.number().optional(),
-      created__date__gte: z.string().optional(),
-      created__date__lte: z.string().optional(),
-      ordering: z.string().optional(),
-      more_like_id: z.number().optional().describe("Find documents similar to the document with this ID"),
-      has_duplicates: z
-        .boolean()
-        .optional()
-        .describe("true = only documents Paperless flagged as possible duplicates (the same file as another document); false = only documents without. get_document lists the matching documents in duplicate_documents (list results leave that field empty)."),
-      custom_field_query: z.string().optional().describe(CUSTOM_FIELD_QUERY_DESCRIPTION),
+      description: "List and filter documents by fields such as title, correspondent, document type, tag, storage path, creation date, and more. IMPORTANT: For queries like 'the last 3 contributions' or when searching by tag, correspondent, document type, or storage path, you should FIRST look up the correct ID — get_filing_options returns every tag, correspondent, document type and storage path in one call (or use list_tags / list_correspondents / list_document_types / list_storage_paths) — and then use that ID as a filter here. Only use the 'search' argument for free-text search when no specific field applies. Using the correct ID filter will yield much more accurate results. Note: Document content is excluded from results by default. Use 'get_document_content' to retrieve content when needed. To find near-duplicates of one document use more_like_id; to list everything Paperless has flagged as a duplicate use has_duplicates=true.",
+      inputSchema: z.object({
+        ...paginationFields,
+        ids: z
+          .array(z.number())
+          .min(1)
+          .optional()
+          .describe("Only these document IDs — read several known documents in one call"),
+        fields: documentFieldsParam,
+        search: z
+          .string()
+          .optional()
+          .describe("Case-insensitive substring match on title, correspondent name and content, read straight from the database (always current, unranked); every word must appear. For ranked full-text search with query syntax use search_documents."),
+        correspondent: z.number().optional(),
+        document_type: z.number().optional(),
+        tag: z.number().optional(),
+        storage_path: z.number().optional(),
+        created__date__gte: z.string().optional(),
+        created__date__lte: z.string().optional(),
+        ordering: z.string().optional(),
+        more_like_id: z.number().optional().describe("Find documents similar to the document with this ID"),
+        has_duplicates: z
+          .boolean()
+          .optional()
+          .describe("true = only documents Paperless flagged as possible duplicates (the same file as another document); false = only documents without. get_document lists the matching documents in duplicate_documents (list results leave that field empty)."),
+        custom_field_query: z.string().optional().describe(CUSTOM_FIELD_QUERY_DESCRIPTION),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const {
         correspondent,
@@ -415,39 +421,43 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document",
-    "Get a specific document by ID with full details including correspondent, document type, tags, and custom fields. Note: Document content is excluded from results by default. Use 'get_document_content' to retrieve content when needed. Documents can have several file versions (`versions`; manage them with upload_document_version / update_document_version / delete_document_version). Content (get_document_content) and get_document_metadata follow the LATEST version, but page_count, original_file_name and archived_file_name always describe the ROOT (first) version — e.g. after a password-protected PDF was unlocked into a new version, page_count stays null. Don't use page_count to judge whether a document is readable; check its content.",
     {
-      id: z.number(),
-      fields: documentFieldsParam,
+      description: "Get a specific document by ID with full details including correspondent, document type, tags, and custom fields. Note: Document content is excluded from results by default. Use 'get_document_content' to retrieve content when needed. Documents can have several file versions (`versions`; manage them with upload_document_version / update_document_version / delete_document_version). Content (get_document_content) and get_document_metadata follow the LATEST version, but page_count, original_file_name and archived_file_name always describe the ROOT (first) version — e.g. after a password-protected PDF was unlocked into a new version, page_count stays null. Don't use page_count to judge whether a document is readable; check its content.",
+      inputSchema: z.object({
+        id: z.number(),
+        fields: documentFieldsParam,
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const doc = await api.getDocument(args.id, withId(args.fields));
       return convertDocsWithNames(doc, api);
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_content",
-    "Get the text content of a specific document by ID. Use this when you need to read or analyze the actual document text. For long documents, read a slice with max_chars (and offset to continue) — e.g. max_chars: 2000 is usually enough to identify a document. Paperless stores the text without page boundaries, so slices are by characters, not pages.",
     {
-      id: z.number(),
-      max_chars: z
-        .number()
-        .int()
-        .min(1)
-        .optional()
-        .describe("Return at most this many characters; the result then includes total_chars and truncated"),
-      offset: z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .describe("Start at this character (default 0) — continue a previous partial read"),
+      description: "Get the text content of a specific document by ID. Use this when you need to read or analyze the actual document text. For long documents, read a slice with max_chars (and offset to continue) — e.g. max_chars: 2000 is usually enough to identify a document. Paperless stores the text without page boundaries, so slices are by characters, not pages.",
+      inputSchema: z.object({
+        id: z.number(),
+        max_chars: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Return at most this many characters; the result then includes total_chars and truncated"),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Start at this character (default 0) — continue a previous partial read"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const doc = await api.getDocument(args.id, ["id", "title", "content"]);
       const json = (obj: unknown) => ({
@@ -470,17 +480,19 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "search_documents",
-    "Ranked full-text search through Paperless's search index (content, title and metadata). mode 'query' (default) takes advanced syntax — AND/OR/NOT, \"quoted phrases\", field:value, wildcards*; 'text' takes plain words with no syntax; 'title' searches titles only. The index is updated in the background and can lag behind or miss documents: if you expect matches but get none, use list_documents with `search`, which scans the database directly. For filtering by tag, correspondent, type or date use list_documents. Content is excluded from results; use get_document_content.",
     {
-      query: z.string(),
-      mode: z
-        .enum(["query", "text", "title"])
-        .optional()
-        .describe("query = advanced syntax (default), text = plain words, title = titles only"),
+      description: "Ranked full-text search through Paperless's search index (content, title and metadata). mode 'query' (default) takes advanced syntax — AND/OR/NOT, \"quoted phrases\", field:value, wildcards*; 'text' takes plain words with no syntax; 'title' searches titles only. The index is updated in the background and can lag behind or miss documents: if you expect matches but get none, use list_documents with `search`, which scans the database directly. For filtering by tag, correspondent, type or date use list_documents. Content is excluded from results; use get_document_content.",
+      inputSchema: z.object({
+        query: z.string(),
+        mode: z
+          .enum(["query", "text", "title"])
+          .optional()
+          .describe("query = advanced syntax (default), text = plain words, title = titles only"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const docsResponse = await api.searchDocuments(args.query, args.mode);
       if ((docsResponse.results ?? []).length === 0) {
@@ -497,14 +509,16 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "download_document",
-    "Download a document file by ID. Returns the document as a base64-encoded resource.",
     {
-      id: z.number(),
-      original: z.boolean().optional(),
+      description: "Download a document file by ID. Returns the document as a base64-encoded resource.",
+      inputSchema: z.object({
+        id: z.number(),
+        original: z.boolean().optional(),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const response = await api.downloadDocument(args.id, args.original);
       const filename = parseFilenameFromContentDisposition(
@@ -526,13 +540,15 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_thumbnail",
-    "Get a document thumbnail (image preview) by ID. Returns the thumbnail as a base64-encoded WebP image resource.",
     {
-      id: z.number(),
+      description: "Get a document thumbnail (image preview) by ID. Returns the thumbnail as a base64-encoded WebP image resource.",
+      inputSchema: z.object({
+        id: z.number(),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const response = await api.getThumbnail(args.id);
       return {
@@ -550,79 +566,81 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_document",
-    "Update fields on ONE document (PATCH — only fields you supply are changed). To change tags, prefer add_tags / remove_tags: they leave the other tags alone. `tags` REPLACES the whole list — any tag you leave out is removed. Every tag change returns tag_changes {added, removed}. Editable fields: title, correspondent, document_type, storage_path, tags, add_tags, remove_tags, content (raw searchable text), created (document date, YYYY-MM-DD), archive_serial_number, owner, custom_fields. For applying the same change to MANY documents, see edit_documents_bulk. To add a comment/annotation rather than change a field, see create_document_note.",
     {
-      id: z.number().describe("The ID of the document to update"),
-      title: z
-        .string()
-        .max(128)
-        .optional()
-        .describe("The new title for the document (max 128 characters). Paperless also derives the stored file name from it and replaces characters that aren't allowed in file names (such as /), so archived_file_name can differ from the title."),
-      correspondent: z
-        .number()
-        .nullable()
-        .optional()
-        .describe("The ID of the correspondent to assign"),
-      document_type: z
-        .number()
-        .nullable()
-        .optional()
-        .describe("The ID of the document type to assign"),
-      storage_path: z
-        .number()
-        .nullable()
-        .optional()
-        .describe("The ID of the storage path to assign"),
-      tags: z
-        .array(z.number())
-        .optional()
-        .describe("REPLACES all tags with exactly this list — tags not listed are removed. To add or remove single tags use add_tags / remove_tags."),
-      add_tags: z
-        .array(z.number())
-        .optional()
-        .describe("Tag IDs to add; the document's other tags are kept"),
-      remove_tags: z
-        .array(z.number())
-        .optional()
-        .describe("Tag IDs to remove; the document's other tags are kept"),
-      content: z
-        .string()
-        .optional()
-        .describe("The raw text content of the document (used for searching)"),
-      created: z
-        .string()
-        .optional()
-        .describe("The creation date in YYYY-MM-DD format"),
-      archive_serial_number: z
-        .number()
-        .optional()
-        .describe("The archive serial number (0-4294967295)"),
-      owner: z
-        .number()
-        .nullable()
-        .optional()
-        .describe("The ID of the user who owns the document"),
-      custom_fields: z
-        .array(
-          z.object({
-            field: z.number().describe("The custom field ID"),
-            value: z
-              .union([
-                z.string(),
-                z.number(),
-                z.boolean(),
-                z.array(z.number()),
-                z.null(),
-              ])
-              .describe(CUSTOM_FIELD_VALUE_DESCRIPTION),
-          })
-        )
-        .optional()
-        .describe("Array of custom field values to assign"),
+      description: "Update fields on ONE document (PATCH — only fields you supply are changed). To change tags, prefer add_tags / remove_tags: they leave the other tags alone. `tags` REPLACES the whole list — any tag you leave out is removed. Every tag change returns tag_changes {added, removed}. Editable fields: title, correspondent, document_type, storage_path, tags, add_tags, remove_tags, content (raw searchable text), created (document date, YYYY-MM-DD), archive_serial_number, owner, custom_fields. For applying the same change to MANY documents, see edit_documents_bulk. To add a comment/annotation rather than change a field, see create_document_note.",
+      inputSchema: z.object({
+        id: z.number().describe("The ID of the document to update"),
+        title: z
+          .string()
+          .max(128)
+          .optional()
+          .describe("The new title for the document (max 128 characters). Paperless also derives the stored file name from it and replaces characters that aren't allowed in file names (such as /), so archived_file_name can differ from the title."),
+        correspondent: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("The ID of the correspondent to assign"),
+        document_type: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("The ID of the document type to assign"),
+        storage_path: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("The ID of the storage path to assign"),
+        tags: z
+          .array(z.number())
+          .optional()
+          .describe("REPLACES all tags with exactly this list — tags not listed are removed. To add or remove single tags use add_tags / remove_tags."),
+        add_tags: z
+          .array(z.number())
+          .optional()
+          .describe("Tag IDs to add; the document's other tags are kept"),
+        remove_tags: z
+          .array(z.number())
+          .optional()
+          .describe("Tag IDs to remove; the document's other tags are kept"),
+        content: z
+          .string()
+          .optional()
+          .describe("The raw text content of the document (used for searching)"),
+        created: z
+          .string()
+          .optional()
+          .describe("The creation date in YYYY-MM-DD format"),
+        archive_serial_number: z
+          .number()
+          .optional()
+          .describe("The archive serial number (0-4294967295)"),
+        owner: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("The ID of the user who owns the document"),
+        custom_fields: z
+          .array(
+            z.object({
+              field: z.number().describe("The custom field ID"),
+              value: z
+                .union([
+                  z.string(),
+                  z.number(),
+                  z.boolean(),
+                  z.array(z.number()),
+                  z.null(),
+                ])
+                .describe(CUSTOM_FIELD_VALUE_DESCRIPTION),
+            })
+          )
+          .optional()
+          .describe("Array of custom field values to assign"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, add_tags, remove_tags, ...updateData } = args;
       const deltaTags = add_tags !== undefined || remove_tags !== undefined;
@@ -665,20 +683,22 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "email_document",
-    "Send a document via email to one or more recipients.",
     {
-      id: z.number().describe("The document ID to send"),
-      addresses: z.string().describe("Comma-separated email addresses"),
-      subject: z.string().describe("Email subject line"),
-      message: z.string().describe("Email body message"),
-      use_archive_version: z
-        .boolean()
-        .optional()
-        .describe("Send the archive version (default: true)"),
+      description: "Send a document via email to one or more recipients.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID to send"),
+        addresses: z.string().describe("Comma-separated email addresses"),
+        subject: z.string().describe("Email subject line"),
+        message: z.string().describe("Email body message"),
+        use_archive_version: z
+          .boolean()
+          .optional()
+          .describe("Send the archive version (default: true)"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const { id, ...emailData } = args;
       const response = await api.request(`/documents/${id}/email/`, {
@@ -691,14 +711,16 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_history",
-    "Get the change history / audit log for a document, showing who changed what and when.",
     {
-      id: z.number().describe("The document ID"),
-      ...paginationFields,
+      description: "Get the change history / audit log for a document, showing who changed what and when.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID"),
+        ...paginationFields,
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { id, ...pagination } = args;
       const queryString = buildQueryString(pagination);
@@ -711,13 +733,15 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_preview",
-    "Get a full-page preview image of a document. Returns the preview as a base64-encoded image resource.",
     {
-      id: z.number().describe("The document ID"),
+      description: "Get a full-page preview image of a document. Returns the preview as a base64-encoded image resource.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const response = await api.requestRaw(`/documents/${args.id}/preview/`, {
         responseType: "arraybuffer",

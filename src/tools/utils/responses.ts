@@ -1,4 +1,4 @@
-import { CallToolResult } from "@modelcontextprotocol/sdk/types";
+import { CallToolResult } from "@modelcontextprotocol/server";
 
 const CONFIRM_MESSAGE =
   "Confirmation required for destructive operation. Set confirm: true to proceed.";

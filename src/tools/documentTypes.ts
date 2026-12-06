@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { DocumentType } from "../api/types";
@@ -22,16 +22,18 @@ export function registerDocumentTypeTools(
   server: McpServer,
   api: PaperlessAPI
 ) {
-  server.tool(
+  server.registerTool(
     "list_document_types",
-    "List all document types. IMPORTANT: When a user query may refer to a document type or tag, you should fetch all document types and all tags up front (get_filing_options returns both, plus correspondents and storage paths, in one call), cache them for the session, and search locally for matches by name or slug before making further API calls. This reduces redundant requests and handles ambiguity between tags and document types efficiently.",
     {
-      ...paginationFields,
-      ...nameFilterFields,
-      ordering: z.string().optional(),
-      is_empty: z.boolean().optional().describe("Filter to only document types with 0 documents (true) or only those with >=1 document (false). Paginates through all results so the filter is global, not page-scoped."),
+      description: "List all document types. IMPORTANT: When a user query may refer to a document type or tag, you should fetch all document types and all tags up front (get_filing_options returns both, plus correspondents and storage paths, in one call), cache them for the session, and search locally for matches by name or slug before making further API calls. This reduces redundant requests and handles ambiguity between tags and document types efficiently.",
+      inputSchema: z.object({
+        ...paginationFields,
+        ...nameFilterFields,
+        ordering: z.string().optional(),
+        is_empty: z.boolean().optional().describe("Filter to only document types with 0 documents (true) or only those with >=1 document (false). Paginates through all results so the filter is global, not page-scoped."),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { is_empty, ...apiArgs } = args;
 
@@ -60,11 +62,13 @@ export function registerDocumentTypeTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_type",
-    "Get a specific document type by ID with full details including matching rules.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get a specific document type by ID with full details including matching rules.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request<DocumentType>(
         `/document_types/${args.id}/`
@@ -75,16 +79,18 @@ export function registerDocumentTypeTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_document_type",
-    "Create a new document type with optional matching pattern and algorithm for automatic document classification.",
     {
-      name: z.string(),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Create a new document type with optional matching pattern and algorithm for automatic document classification.",
+      inputSchema: z.object({
+        name: z.string(),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const response = await api.createDocumentType(args);
       return {
@@ -93,17 +99,19 @@ export function registerDocumentTypeTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_document_type",
-    "Update fields on ONE document type (PATCH — only fields you supply are changed). Editable fields: name, match (matching pattern), matching_algorithm, is_insensitive. To assign this document type to documents, use edit_documents_bulk with method 'set_document_type' or update_document instead.",
     {
-      id: z.number(),
-      name: z.string().optional(),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Update fields on ONE document type (PATCH — only fields you supply are changed). Editable fields: name, match (matching pattern), matching_algorithm, is_insensitive. To assign this document type to documents, use edit_documents_bulk with method 'set_document_type' or update_document instead.",
+      inputSchema: z.object({
+        id: z.number(),
+        name: z.string().optional(),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...payloadWithoutId } = args;
       const response = await api.updateDocumentType(id, payloadWithoutId);
@@ -113,16 +121,18 @@ export function registerDocumentTypeTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_document_type",
-    "⚠️ DESTRUCTIVE: Permanently delete a document type from the entire system. This will affect ALL documents that use this type.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a document type from the entire system. This will affect ALL documents that use this type.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.deleteDocumentType(args.id);

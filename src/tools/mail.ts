@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { Annotations } from "./utils/annotations";
@@ -59,11 +59,13 @@ const mailRuleFields = {
 };
 
 export function registerMailTools(server: McpServer, api: PaperlessAPI) {
-  server.tool(
+  server.registerTool(
     "list_mail_accounts",
-    "List the IMAP accounts Paperless fetches mail from. Passwords are always masked.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List the IMAP accounts Paperless fetches mail from. Passwords are always masked.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(`/mail_accounts/${queryString ? `?${queryString}` : ""}`);
@@ -73,11 +75,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_mail_account",
-    "Get one mail account by ID (password masked).",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get one mail account by ID (password masked).",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/mail_accounts/${args.id}/`);
       return {
@@ -86,11 +90,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_mail_account",
-    "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account.",
-    mailAccountFields,
-    Annotations.CREATE,
+    {
+      description: "Create an IMAP account for Paperless to fetch mail from. Nothing is fetched until a mail rule uses the account (create_mail_rule). Check the connection first with test_mail_account.",
+      inputSchema: z.object(mailAccountFields),
+      annotations: Annotations.CREATE,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request("/mail_accounts/", {
         method: "POST",
@@ -102,11 +108,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_mail_account",
-    "Update fields on ONE mail account (PATCH — only fields you supply are changed). Omit password to keep the stored one.",
-    { id: z.number(), ...z.object(mailAccountFields).partial().shape },
-    Annotations.UPDATE,
+    {
+      description: "Update fields on ONE mail account (PATCH — only fields you supply are changed). Omit password to keep the stored one.",
+      inputSchema: z.object({ id: z.number(), ...z.object(mailAccountFields).partial().shape }),
+      annotations: Annotations.UPDATE,
+    },
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       const response = await api.request(`/mail_accounts/${id}/`, {
@@ -119,14 +127,16 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_mail_account",
-    "⚠️ DESTRUCTIVE: Permanently delete a mail account and stop fetching from it. Mail rules using it are deleted too. Already-imported documents are not affected.",
     {
-      id: z.number(),
-      confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a mail account and stop fetching from it. Mail rules using it are deleted too. Already-imported documents are not affected.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/mail_accounts/${args.id}/`, { method: "DELETE" });
@@ -134,14 +144,16 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "test_mail_account",
-    "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). Note: Paperless 3.2 answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
     {
-      id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
-      ...mailAccountFields,
+      description: "Test IMAP connection settings without saving them. Pass the full account fields. To test a SAVED account, pass its `id` together with the masked password exactly as get_mail_account returns it (all asterisks) — Paperless then uses the stored password (without `id` it would try the literal asterisks and report a login failure). Note: Paperless 3.2 answers an unreachable server or refused connection with a bare HTTP 500 rather than a message — treat a 500 as 'could not connect'.",
+      inputSchema: z.object({
+        id: z.number().optional().describe("ID of a saved account whose stored password should be used"),
+        ...mailAccountFields,
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const response = await api.request("/mail_accounts/test/", {
         method: "POST",
@@ -153,11 +165,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "process_mail_account",
-    "Fetch mail for one account now and run its rules, instead of waiting for the schedule. Runs in the background; see list_tasks with task_type mail_fetch.",
-    { id: z.number() },
-    Annotations.CREATE,
+    {
+      description: "Fetch mail for one account now and run its rules, instead of waiting for the schedule. Runs in the background; see list_tasks with task_type mail_fetch.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.CREATE,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/mail_accounts/${args.id}/process/`, {
         method: "POST",
@@ -168,11 +182,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_mail_rules",
-    "List mail rules: which mails Paperless imports from which account, and how it assigns title, tags, correspondent and document type.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List mail rules: which mails Paperless imports from which account, and how it assigns title, tags, correspondent and document type.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(`/mail_rules/${queryString ? `?${queryString}` : ""}`);
@@ -182,11 +198,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_mail_rule",
-    "Get one mail rule by ID.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get one mail rule by ID.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/mail_rules/${args.id}/`);
       return {
@@ -195,11 +213,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_mail_rule",
-    "Create a mail rule on a mail account: which folder and mails to consider, which attachments to import, and what to assign to the resulting documents.",
-    mailRuleFields,
-    Annotations.CREATE,
+    {
+      description: "Create a mail rule on a mail account: which folder and mails to consider, which attachments to import, and what to assign to the resulting documents.",
+      inputSchema: z.object(mailRuleFields),
+      annotations: Annotations.CREATE,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request("/mail_rules/", {
         method: "POST",
@@ -211,11 +231,13 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_mail_rule",
-    "Update fields on ONE mail rule (PATCH — only fields you supply are changed). E.g. switch assign_correspondent_from to 4 to stop creating a correspondent per sender.",
-    { id: z.number(), ...z.object(mailRuleFields).partial().shape },
-    Annotations.UPDATE,
+    {
+      description: "Update fields on ONE mail rule (PATCH — only fields you supply are changed). E.g. switch assign_correspondent_from to 4 to stop creating a correspondent per sender.",
+      inputSchema: z.object({ id: z.number(), ...z.object(mailRuleFields).partial().shape }),
+      annotations: Annotations.UPDATE,
+    },
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       const response = await api.request(`/mail_rules/${id}/`, {
@@ -228,14 +250,16 @@ export function registerMailTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_mail_rule",
-    "⚠️ DESTRUCTIVE: Permanently delete a mail rule. Already-imported documents are not affected.",
     {
-      id: z.number(),
-      confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a mail rule. Already-imported documents are not affected.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/mail_rules/${args.id}/`, { method: "DELETE" });

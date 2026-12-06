@@ -1,4 +1,4 @@
-import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../../src/api/PaperlessAPI";
 import { registerCorrespondentTools } from "../../src/tools/correspondents";
@@ -31,15 +31,17 @@ export function createHarness(baseUrl: string, token: string): E2EHarness {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const server: any = {
-    tool(
+    registerTool(
       name: string,
-      _description: string,
-      schema: unknown,
-      annotationsOrCallback: unknown,
-      maybeCallback?: unknown
+      config: { description?: string; inputSchema?: { shape: unknown } },
+      callback: RegisteredTool["callback"]
     ) {
-      const callback = (maybeCallback ?? annotationsOrCallback) as RegisteredTool["callback"];
-      tools.set(name, { name, schema, callback });
+      // Tests treat the schema as the raw Zod shape, as v1 registered it.
+      tools.set(name, {
+        name,
+        schema: config.inputSchema?.shape ?? {},
+        callback,
+      });
     },
   };
 

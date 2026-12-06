@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { Annotations } from "./utils/annotations";
@@ -18,11 +18,13 @@ interface Task {
 }
 
 export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
-  server.tool(
+  server.registerTool(
     "get_statistics",
-    "Get system statistics including document counts, inbox status, file type breakdown, and storage information.",
-    {},
-    Annotations.READ,
+    {
+      description: "Get system statistics including document counts, inbox status, file type breakdown, and storage information.",
+      inputSchema: z.object({}),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async () => {
       const response = await api.request("/statistics/");
       return {
@@ -31,11 +33,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_system_status",
-    "Get Paperless server status: the Paperless-ngx version (pngx_version), install type, storage, and the health of the database, search index, classifier, task queue and last sanity check. Use this to find out which Paperless version you are talking to.",
-    {},
-    Annotations.READ,
+    {
+      description: "Get Paperless server status: the Paperless-ngx version (pngx_version), install type, storage, and the health of the database, search index, classifier, task queue and last sanity check. Use this to find out which Paperless version you are talking to.",
+      inputSchema: z.object({}),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async () => {
       const response = await api.request("/status/");
       return {
@@ -44,11 +48,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_filing_options",
-    "Everything a document can be filed under, in one call: every tag, correspondent, document type, storage path and custom field (id + name; tags also is_inbox_tag, custom fields also data_type). Call this once before assigning metadata so you choose from the complete set instead of guessing, then use the ids with update_document or edit_documents_bulk. For matching rules or document counts use list_tags / list_correspondents / list_document_types / list_storage_paths.",
-    {},
-    Annotations.READ,
+    {
+      description: "Everything a document can be filed under, in one call: every tag, correspondent, document type, storage path and custom field (id + name; tags also is_inbox_tag, custom fields also data_type). Call this once before assigning metadata so you choose from the complete set instead of guessing, then use the ids with update_document or edit_documents_bulk. For matching rules or document counts use list_tags / list_correspondents / list_document_types / list_storage_paths.",
+      inputSchema: z.object({}),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async () => {
       interface Named {
         id: number;
@@ -85,11 +91,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_suggestions",
-    "Get classifier-based suggestions for a document's correspondent, tags, document type, storage path and dates. Returns IDs of EXISTING objects only. For LLM suggestions that can also propose a title and new objects, use get_document_ai_suggestions.",
-    { id: z.number().describe("The document ID to get suggestions for") },
-    Annotations.READ,
+    {
+      description: "Get classifier-based suggestions for a document's correspondent, tags, document type, storage path and dates. Returns IDs of EXISTING objects only. For LLM suggestions that can also propose a title and new objects, use get_document_ai_suggestions.",
+      inputSchema: z.object({ id: z.number().describe("The document ID to get suggestions for") }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/documents/${args.id}/suggestions/`);
       return {
@@ -98,11 +106,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_ai_suggestions",
-    "Get LLM-based suggestions for a document: a title, existing correspondents/tags/document types/storage paths (IDs), and suggested_* NAMES for objects that don't exist yet, plus dates. Requires AI to be enabled in Paperless — otherwise it fails with 'AI is required for this feature'. For classifier suggestions that work without AI, use get_document_suggestions.",
-    { id: z.number().describe("The document ID") },
-    Annotations.READ,
+    {
+      description: "Get LLM-based suggestions for a document: a title, existing correspondents/tags/document types/storage paths (IDs), and suggested_* NAMES for objects that don't exist yet, plus dates. Requires AI to be enabled in Paperless — otherwise it fails with 'AI is required for this feature'. For classifier suggestions that work without AI, use get_document_suggestions.",
+      inputSchema: z.object({ id: z.number().describe("The document ID") }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/documents/${args.id}/ai_suggestions/`);
       return {
@@ -111,11 +121,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_document_metadata",
-    "Get file metadata for a document including checksums, file sizes, and archival information.",
-    { id: z.number().describe("The document ID") },
-    Annotations.READ,
+    {
+      description: "Get file metadata for a document including checksums, file sizes, and archival information.",
+      inputSchema: z.object({ id: z.number().describe("The document ID") }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.request(`/documents/${args.id}/metadata/`);
       return {
@@ -124,14 +136,16 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_document_notes",
-    "List all notes for a specific document.",
     {
-      id: z.number().describe("The document ID"),
-      ...paginationFields,
+      description: "List all notes for a specific document.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID"),
+        ...paginationFields,
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { id, ...pagination } = args;
       const queryString = buildQueryString(pagination);
@@ -142,14 +156,16 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_document_note",
-    "Append a user-facing note (comment/annotation) to a document. Notes are separate from the document's searchable 'content' field — to change body text or other metadata fields, use update_document instead.",
     {
-      id: z.number().describe("The document ID"),
-      note: z.string().describe("The note text to add"),
+      description: "Append a user-facing note (comment/annotation) to a document. Notes are separate from the document's searchable 'content' field — to change body text or other metadata fields, use update_document instead.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID"),
+        note: z.string().describe("The note text to add"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const response = await api.request(`/documents/${args.id}/notes/`, {
         method: "POST",
@@ -161,15 +177,17 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_document_note",
-    "⚠️ DESTRUCTIVE: Delete a note from a document.",
     {
-      id: z.number().describe("The document ID"),
-      note_id: z.number().describe("The note ID to delete"),
-      confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Delete a note from a document.",
+      inputSchema: z.object({
+        id: z.number().describe("The document ID"),
+        note_id: z.number().describe("The note ID to delete"),
+        confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.request(`/documents/${args.id}/notes/${args.note_id}/`, {
@@ -179,18 +197,20 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_document",
-    "Move a document to trash (soft-delete). The document remains recoverable until the trash is emptied or the retention window expires (~30 days). Use empty_trash for permanent deletion.",
     {
-      id: z.number().describe("The ID of the document to delete"),
-      confirm: z
-        .boolean()
-        .describe(
-          "Must be set to true to confirm this destructive operation"
-        ),
+      description: "Move a document to trash (soft-delete). The document remains recoverable until the trash is emptied or the retention window expires (~30 days). Use empty_trash for permanent deletion.",
+      inputSchema: z.object({
+        id: z.number().describe("The ID of the document to delete"),
+        confirm: z
+          .boolean()
+          .describe(
+            "Must be set to true to confirm this destructive operation"
+          ),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.deleteDocument(args.id);
@@ -198,11 +218,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_trash",
-    "List documents in the trash (soft-deleted documents). Document content is left out, as in list_documents.",
-    paginationFields,
-    Annotations.READ,
+    {
+      description: "List documents in the trash (soft-deleted documents). Document content is left out, as in list_documents.",
+      inputSchema: z.object(paginationFields),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request<PaginatedResponse<{ content?: unknown }>>(
@@ -216,13 +238,15 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "restore_from_trash",
-    "Restore documents from the trash back to the system.",
     {
-      documents: z.array(z.number()).min(1).describe("Array of document IDs to restore"),
+      description: "Restore documents from the trash back to the system.",
+      inputSchema: z.object({
+        documents: z.array(z.number()).min(1).describe("Array of document IDs to restore"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const response = await api.request("/trash/", {
         method: "POST",
@@ -237,14 +261,16 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "empty_trash",
-    "⚠️ DESTRUCTIVE: Permanently delete documents from the trash, or empty the entire trash. This action is irreversible.",
     {
-      documents: z.array(z.number()).optional().transform(arrayNotEmpty).describe("Array of document IDs to permanently delete. If omitted, empties the entire trash."),
-      confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete documents from the trash, or empty the entire trash. This action is irreversible.",
+      inputSchema: z.object({
+        documents: z.array(z.number()).optional().transform(arrayNotEmpty).describe("Array of document IDs to permanently delete. If omitted, empties the entire trash."),
+        confirm: z.boolean().describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       const response = await api.request("/trash/", {
@@ -260,14 +286,16 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "search_autocomplete",
-    "Get search term autocomplete suggestions based on the document index.",
     {
-      term: z.string().describe("The partial search term to autocomplete"),
-      limit: z.number().optional().describe("Maximum number of suggestions (default 10)"),
+      description: "Get search term autocomplete suggestions based on the document index.",
+      inputSchema: z.object({
+        term: z.string().describe("The partial search term to autocomplete"),
+        limit: z.number().optional().describe("Maximum number of suggestions (default 10)"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -279,11 +307,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_next_asn",
-    "Get the next available Archive Serial Number (ASN) for document filing.",
-    {},
-    Annotations.READ,
+    {
+      description: "Get the next available Archive Serial Number (ASN) for document filing.",
+      inputSchema: z.object({}),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async () => {
       const response = await api.request("/documents/next_asn/");
       return {
@@ -292,18 +322,20 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_tasks",
-    "List background tasks with their status, type, trigger source and results. Useful for monitoring document consumption and other async operations. Use the filters to narrow the list; `limit` sets how many are returned. For only pending/running tasks use list_active_tasks; for totals use get_task_status_counts or get_task_summary.",
     {
-      status: z.enum(["pending", "started", "success", "failure", "revoked"]).optional().describe("Filter by task state"),
-      task_type: z.enum(["consume_file", "train_classifier", "sanity_check", "index_optimize", "mail_fetch", "llm_index", "empty_trash", "check_workflows", "bulk_update", "reprocess_document", "build_share_link", "bulk_delete", "apply_ai_suggestions"]).optional().describe("Filter by task type"),
-      trigger_source: z.enum(["scheduled", "web_ui", "api_upload", "folder_consume", "email_consume", "system", "manual"]).optional().describe("Filter by what triggered the task"),
-      acknowledged: z.boolean().optional().describe("Filter by acknowledged status (false = unacknowledged tasks only)"),
-      ordering: z.string().optional().describe("Field to order by, e.g. '-date_created'"),
-      limit: z.number().int().min(1).optional().describe("Max number of tasks to return (default 25)"),
+      description: "List background tasks with their status, type, trigger source and results. Useful for monitoring document consumption and other async operations. Use the filters to narrow the list; `limit` sets how many are returned. For only pending/running tasks use list_active_tasks; for totals use get_task_status_counts or get_task_summary.",
+      inputSchema: z.object({
+        status: z.enum(["pending", "started", "success", "failure", "revoked"]).optional().describe("Filter by task state"),
+        task_type: z.enum(["consume_file", "train_classifier", "sanity_check", "index_optimize", "mail_fetch", "llm_index", "empty_trash", "check_workflows", "bulk_update", "reprocess_document", "build_share_link", "bulk_delete", "apply_ai_suggestions"]).optional().describe("Filter by task type"),
+        trigger_source: z.enum(["scheduled", "web_ui", "api_upload", "folder_consume", "email_consume", "system", "manual"]).optional().describe("Filter by what triggered the task"),
+        acknowledged: z.boolean().optional().describe("Filter by acknowledged status (false = unacknowledged tasks only)"),
+        ordering: z.string().optional().describe("Field to order by, e.g. '-date_created'"),
+        limit: z.number().int().min(1).optional().describe("Max number of tasks to return (default 25)"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { limit, ...filters } = args;
       const queryString = buildQueryString({ ...filters, page_size: limit ?? 25 });
@@ -316,13 +348,15 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "acknowledge_tasks",
-    "Acknowledge/dismiss completed tasks to clear them from the task list.",
     {
-      tasks: z.array(z.number()).min(1).describe("Array of task IDs to acknowledge"),
+      description: "Acknowledge/dismiss completed tasks to clear them from the task list.",
+      inputSchema: z.object({
+        tasks: z.array(z.number()).min(1).describe("Array of task IDs to acknowledge"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const response = await api.request("/tasks/acknowledge/", {
         method: "POST",
@@ -334,13 +368,15 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "list_active_tasks",
-    "List tasks that are pending or running right now (at most 50). For finished tasks use list_tasks.",
     {
-      task_type: z.string().optional().describe("Filter by task type, e.g. consume_file"),
+      description: "List tasks that are pending or running right now (at most 50). For finished tasks use list_tasks.",
+      inputSchema: z.object({
+        task_type: z.string().optional().describe("Filter by task type, e.g. consume_file"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -352,11 +388,13 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_task_status_counts",
-    "Get task counts: all, needs_attention (failed and unacknowledged), in_progress, completed.",
-    {},
-    Annotations.READ,
+    {
+      description: "Get task counts: all, needs_attention (failed and unacknowledged), in_progress, completed.",
+      inputSchema: z.object({}),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async () => {
       const response = await api.request("/tasks/status_counts/");
       return {
@@ -365,14 +403,16 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_task_summary",
-    "Get per-task-type statistics over the last N days: totals, pending/success/failure counts, average duration and wait time, and last run/success/failure times.",
     {
-      days: z.number().int().min(1).optional().describe("Look-back window in days (default 30)"),
-      task_type: z.string().optional().describe("Limit to one task type, e.g. consume_file"),
+      description: "Get per-task-type statistics over the last N days: totals, pending/success/failure counts, average duration and wait time, and last run/success/failure times.",
+      inputSchema: z.object({
+        days: z.number().int().min(1).optional().describe("Look-back window in days (default 30)"),
+        task_type: z.string().optional().describe("Limit to one task type, e.g. consume_file"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.request(
@@ -384,25 +424,27 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
     })
   );
 
-  server.tool(
+  server.registerTool(
     "download_documents_bulk",
-    "Download multiple documents as a ZIP archive. Returns base64-encoded ZIP file.",
     {
-      documents: z.array(z.number()).min(1).max(500).describe("Array of document IDs to download (max 500)"),
-      content: z
-        .enum(["both", "originals", "archive"])
-        .optional()
-        .describe("Which file versions to include (default: both)"),
-      compression: z
-        .enum(["none", "lzma", "bzip2", "deflated"])
-        .optional()
-        .describe("ZIP compression method (default: none)"),
-      follow_formatting: z
-        .boolean()
-        .optional()
-        .describe("Use document storage path formatting for filenames"),
+      description: "Download multiple documents as a ZIP archive. Returns base64-encoded ZIP file.",
+      inputSchema: z.object({
+        documents: z.array(z.number()).min(1).max(500).describe("Array of document IDs to download (max 500)"),
+        content: z
+          .enum(["both", "originals", "archive"])
+          .optional()
+          .describe("Which file versions to include (default: both)"),
+        compression: z
+          .enum(["none", "lzma", "bzip2", "deflated"])
+          .optional()
+          .describe("ZIP compression method (default: none)"),
+        follow_formatting: z
+          .boolean()
+          .optional()
+          .describe("Use document storage path formatting for filenames"),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { documents, ...options } = args;
       const response = await api.requestRaw("/documents/bulk_download/", {

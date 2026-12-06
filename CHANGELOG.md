@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed (BREAKING)
+
+- **The legacy SSE transport is gone.** `GET /sse` and `POST /messages` are no longer served in `--http` mode. SSE was deprecated in the 2025-03-26 MCP specification and the MCP SDK v2 no longer ships it. Point clients at Streamable HTTP on `POST /mcp`; every current MCP client supports it.
+
+### Changed
+
+- **Moved to MCP TypeScript SDK v2** (`@modelcontextprotocol/server`, `/node`, `/express`), replacing `@modelcontextprotocol/sdk` v1, whose support ends in early 2027. Tool names, descriptions and input schemas are unchanged; schemas are now published as JSON Schema 2020-12 instead of draft-07. In stdio mode the server also accepts clients that speak the 2026-07-28 protocol revision.
+
 ## [3.2.1] — 2026-10-01
 
 Safer tag edits and fewer calls when an agent files or reads documents. Tested against **Paperless-ngx 3.2.1**, the latest Paperless release. No breaking changes: every new parameter is optional.

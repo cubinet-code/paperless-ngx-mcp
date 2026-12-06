@@ -1,8 +1,8 @@
-import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResult } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 
 /**
- * Captures tool registrations from server.tool() calls.
+ * Captures tool registrations from server.registerTool() calls.
  * Instead of a real McpServer, we intercept registrations to test tool logic directly.
  */
 export interface RegisteredTool {
@@ -20,15 +20,18 @@ export function createMockServer(): {
   const tools = new Map<string, RegisteredTool>();
 
   const server = {
-    tool(
+    registerTool(
       name: string,
-      description: string,
-      schema: unknown,
-      annotationsOrCallback: unknown,
-      maybeCallback?: unknown
+      config: { description?: string; inputSchema?: { shape: unknown } },
+      callback: RegisteredTool["callback"]
     ) {
-      const callback = (maybeCallback ?? annotationsOrCallback) as RegisteredTool["callback"];
-      tools.set(name, { name, description, schema, callback });
+      // Tests treat the schema as the raw Zod shape, as v1 registered it.
+      tools.set(name, {
+        name,
+        description: config.description ?? "",
+        schema: config.inputSchema?.shape ?? {},
+        callback,
+      });
     },
   };
 

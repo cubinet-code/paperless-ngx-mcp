@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { parseArgs } from "node:util";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import { createHttpApp } from "./httpApp";
@@ -80,9 +80,9 @@ async function main() {
       );
     });
   } else {
-    const server = createServer(api, resolvedPublicUrl);
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
+    // serveStdio negotiates the protocol era per connection, so 2025-era and
+    // 2026-07-28 clients are both served from the same factory.
+    serveStdio(() => createServer(api, resolvedPublicUrl));
   }
 }
 

@@ -1,7 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { isInitializeRequest, McpServer } from "@modelcontextprotocol/server";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { PaperlessAPI } from "./api/PaperlessAPI";
@@ -18,7 +16,7 @@ const DEFAULT_SWEEP_INTERVAL_MS = 60 * 1000;
 const DEFAULT_MAX_SESSIONS = 50;
 
 interface Session {
-  transport: StreamableHTTPServerTransport;
+  transport: NodeStreamableHTTPServerTransport;
   server: McpServer;
   lastSeenMs: number;
   /**
@@ -41,7 +39,7 @@ export interface HttpAppOptions {
 
 export interface HttpApp {
   app: express.Express;
-  /** Number of live sessions, streamable-HTTP and SSE combined. Exposed for tests. */
+  /** Number of live sessions. Exposed for tests. */
   sessionCount: () => number;
   /** Evict sessions idle past the timeout. Called on a timer; exposed for tests. */
   sweepIdleSessions: () => number;
@@ -73,16 +71,7 @@ export function createHttpApp({
   app.use(express.json({ limit: "1mb" }));
 
   const sessions = new Map<string, Session>();
-  const sseTransports: Record<string, SSEServerTransport> = {};
-  const sseServers: Record<string, McpServer> = {};
-
-  /**
-   * `/mcp` sessions and `/sse` connections each pin their own McpServer, so
-   * both draw from the same budget — otherwise the cap on one is just a
-   * detour around it via the other.
-   */
-  const totalSessionCount = () =>
-    sessions.size + Object.keys(sseTransports).length;
+  const totalSessionCount = () => sessions.size;
 
   const dropSession = (sessionId: string) => {
     const session = sessions.get(sessionId);
@@ -165,7 +154,7 @@ export function createHttpApp({
 
       // A fresh server per session: one McpServer cannot serve two transports.
       const server = createServer(api, publicUrl);
-      const transport = new StreamableHTTPServerTransport({
+      const transport = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (newSessionId: string) => {
           sessions.set(newSessionId, {
@@ -225,62 +214,11 @@ export function createHttpApp({
 
   app.route("/mcp").get(handleSessionRequest).delete(handleSessionRequest);
 
-  app.get("/sse", async (req, res) => {
-    try {
-      // Same budget as /mcp: each SSE connection pins its own McpServer too,
-      // and this endpoint has no auth either.
-      if (totalSessionCount() >= maxSessions) sweepIdleSessions();
-      if (totalSessionCount() >= maxSessions) {
-        res
-          .status(503)
-          .send(
-            `Too many active sessions (${maxSessions}). Terminate an existing session and retry.`
-          );
-        return;
-      }
-
-      const transport = new SSEServerTransport("/messages", res);
-      // Same rule as above: each SSE connection needs its own server.
-      const server = createServer(api, publicUrl);
-      sseTransports[transport.sessionId] = transport;
-      sseServers[transport.sessionId] = server;
-      res.on("close", () => {
-        delete sseTransports[transport.sessionId];
-        delete sseServers[transport.sessionId];
-        void transport.close().catch(() => {});
-        void server.close().catch(() => {});
-      });
-      await server.connect(transport);
-    } catch (error) {
-      console.error("Error handling SSE request:", error);
-      if (!res.headersSent) {
-        jsonRpcError(res, 500, -32603, "Internal server error");
-      }
-    }
-  });
-
-  app.post("/messages", async (req, res) => {
-    const sessionId = req.query.sessionId as string;
-    const transport = sseTransports[sessionId];
-    if (transport) {
-      await transport.handlePostMessage(req, res, req.body);
-    } else {
-      res.status(400).send("No transport found for sessionId");
-    }
-  });
-
   const shutdown = async () => {
     clearInterval(sweeper);
     for (const [sessionId, session] of sessions) {
       await session.transport.close().catch(() => {});
       dropSession(sessionId);
-    }
-    // Entries can disappear mid-loop as clients disconnect, hence the ?. below.
-    for (const sessionId of Object.keys(sseTransports)) {
-      await sseTransports[sessionId]?.close().catch(() => {});
-      await sseServers[sessionId]?.close().catch(() => {});
-      delete sseTransports[sessionId];
-      delete sseServers[sessionId];
     }
   };
 

@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import {
@@ -21,16 +21,18 @@ export function registerCorrespondentTools(
   server: McpServer,
   api: PaperlessAPI
 ) {
-  server.tool(
+  server.registerTool(
     "list_correspondents",
-    "List all correspondents with optional filtering and pagination. Correspondents represent entities that send or receive documents.",
     {
-      ...paginationFields,
-      ...nameFilterFields,
-      ordering: z.string().optional(),
-      is_empty: z.boolean().optional().describe("Filter to only correspondents with 0 documents (true) or only those with >=1 document (false). Paginates through all results so the filter is global, not page-scoped."),
+      description: "List all correspondents with optional filtering and pagination. Correspondents represent entities that send or receive documents.",
+      inputSchema: z.object({
+        ...paginationFields,
+        ...nameFilterFields,
+        ordering: z.string().optional(),
+        is_empty: z.boolean().optional().describe("Filter to only correspondents with 0 documents (true) or only those with >=1 document (false). Paginates through all results so the filter is global, not page-scoped."),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const { is_empty, ...apiArgs } = args;
 
@@ -59,11 +61,13 @@ export function registerCorrespondentTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_correspondent",
-    "Get a specific correspondent by ID with full details including matching rules.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get a specific correspondent by ID with full details including matching rules.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.getCorrespondent(args.id);
       return {
@@ -74,16 +78,18 @@ export function registerCorrespondentTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_correspondent",
-    "Create a new correspondent with optional matching pattern and algorithm for automatic document assignment.",
     {
-      name: z.string(),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Create a new correspondent with optional matching pattern and algorithm for automatic document assignment.",
+      inputSchema: z.object({
+        name: z.string(),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const response = await api.createCorrespondent(args);
       return {
@@ -94,17 +100,19 @@ export function registerCorrespondentTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_correspondent",
-    "Update fields on ONE correspondent (PATCH — only fields you supply are changed). Editable fields: name, match (matching pattern), matching_algorithm, is_insensitive. To assign this correspondent to documents, use edit_documents_bulk with method 'set_correspondent' or update_document instead.",
     {
-      id: z.number(),
-      name: z.string().optional(),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Update fields on ONE correspondent (PATCH — only fields you supply are changed). Editable fields: name, match (matching pattern), matching_algorithm, is_insensitive. To assign this correspondent to documents, use edit_documents_bulk with method 'set_correspondent' or update_document instead.",
+      inputSchema: z.object({
+        id: z.number(),
+        name: z.string().optional(),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       const response = await api.updateCorrespondent(id, data);
@@ -116,16 +124,18 @@ export function registerCorrespondentTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_correspondent",
-    "⚠️ DESTRUCTIVE: Permanently delete a correspondent from the entire system. This will affect ALL documents that use this correspondent.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a correspondent from the entire system. This will affect ALL documents that use this correspondent.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.deleteCorrespondent(args.id);

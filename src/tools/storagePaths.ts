@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import {
@@ -19,15 +19,17 @@ export function registerStoragePathTools(
   server: McpServer,
   api: PaperlessAPI
 ) {
-  server.tool(
+  server.registerTool(
     "list_storage_paths",
-    "List all storage paths with optional filtering and pagination. Storage paths define where documents are stored on disk.",
     {
-      ...paginationFields,
-      ...nameFilterFields,
-      ordering: z.string().optional(),
+      description: "List all storage paths with optional filtering and pagination. Storage paths define where documents are stored on disk.",
+      inputSchema: z.object({
+        ...paginationFields,
+        ...nameFilterFields,
+        ordering: z.string().optional(),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const queryString = buildQueryString(args);
       const response = await api.getStoragePaths(queryString || undefined);
@@ -48,11 +50,13 @@ export function registerStoragePathTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_storage_path",
-    "Get a specific storage path by ID with full details including matching rules.",
-    { id: z.number() },
-    Annotations.READ,
+    {
+      description: "Get a specific storage path by ID with full details including matching rules.",
+      inputSchema: z.object({ id: z.number() }),
+      annotations: Annotations.READ,
+    },
     withErrorHandling(async (args) => {
       const response = await api.getStoragePath(args.id);
       return {
@@ -61,17 +65,19 @@ export function registerStoragePathTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "create_storage_path",
-    "Create a new storage path with a name, path template, and optional matching rules.",
     {
-      name: z.string(),
-      path: z.string().describe("The path template, e.g. '{{ created_year }}/{{ correspondent }}/{{ title }}'"),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Create a new storage path with a name, path template, and optional matching rules.",
+      inputSchema: z.object({
+        name: z.string(),
+        path: z.string().describe("The path template, e.g. '{{ created_year }}/{{ correspondent }}/{{ title }}'"),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.CREATE,
     },
-    Annotations.CREATE,
     withErrorHandling(async (args) => {
       const response = await api.createStoragePath(args);
       return {
@@ -80,18 +86,20 @@ export function registerStoragePathTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "update_storage_path",
-    "Update fields on ONE storage path (PATCH — only fields you supply are changed). Editable fields: name, path (path template), match (matching pattern), matching_algorithm, is_insensitive. To assign this storage path to documents, use edit_documents_bulk with method 'set_storage_path' or update_document instead.",
     {
-      id: z.number(),
-      name: z.string().optional(),
-      path: z.string().optional().describe("The path template"),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      description: "Update fields on ONE storage path (PATCH — only fields you supply are changed). Editable fields: name, path (path template), match (matching pattern), matching_algorithm, is_insensitive. To assign this storage path to documents, use edit_documents_bulk with method 'set_storage_path' or update_document instead.",
+      inputSchema: z.object({
+        id: z.number(),
+        name: z.string().optional(),
+        path: z.string().optional().describe("The path template"),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional().describe("Whether matching is case-insensitive"),
+      }),
+      annotations: Annotations.UPDATE,
     },
-    Annotations.UPDATE,
     withErrorHandling(async (args) => {
       const { id, ...data } = args;
       const response = await api.updateStoragePath(id, data);
@@ -101,16 +109,18 @@ export function registerStoragePathTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "delete_storage_path",
-    "⚠️ DESTRUCTIVE: Permanently delete a storage path from the entire system. This will affect ALL documents that use this storage path.",
     {
-      id: z.number(),
-      confirm: z
-        .boolean()
-        .describe("Must be true to confirm this destructive operation"),
+      description: "⚠️ DESTRUCTIVE: Permanently delete a storage path from the entire system. This will affect ALL documents that use this storage path.",
+      inputSchema: z.object({
+        id: z.number(),
+        confirm: z
+          .boolean()
+          .describe("Must be true to confirm this destructive operation"),
+      }),
+      annotations: Annotations.DELETE,
     },
-    Annotations.DELETE,
     withErrorHandling(async (args) => {
       requireConfirm(args.confirm);
       await api.deleteStoragePath(args.id);
@@ -118,21 +128,23 @@ export function registerStoragePathTools(
     })
   );
 
-  server.tool(
+  server.registerTool(
     "test_storage_path",
-    "Test a storage path template to see how it would resolve for documents. Useful for validating path templates before creating or updating storage paths.",
     {
-      name: z.string().describe("Storage path name"),
-      path: z
-        .string()
-        .describe(
-          "The path template to test, e.g. '{{ created_year }}/{{ correspondent }}/{{ title }}'"
-        ),
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmField,
-      is_insensitive: z.boolean().optional(),
+      description: "Test a storage path template to see how it would resolve for documents. Useful for validating path templates before creating or updating storage paths.",
+      inputSchema: z.object({
+        name: z.string().describe("Storage path name"),
+        path: z
+          .string()
+          .describe(
+            "The path template to test, e.g. '{{ created_year }}/{{ correspondent }}/{{ title }}'"
+          ),
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmField,
+        is_insensitive: z.boolean().optional(),
+      }),
+      annotations: Annotations.READ,
     },
-    Annotations.READ,
     withErrorHandling(async (args) => {
       const response = await api.request("/storage_paths/test/", {
         method: "POST",
