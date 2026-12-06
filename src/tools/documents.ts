@@ -454,8 +454,14 @@ export function registerDocumentTools(
                 `These filters select ${page.count} documents; one approval covers at most ${MAX_SELECTED_IDS.toLocaleString("en-US")}. Narrow the filters (for example by date) and run it in parts. Nothing was changed.`
               );
             }
+            const results = page.results ?? [];
+            if (results.length !== page.count || page.next) {
+              throw new Error(
+                `Paperless returned ${results.length} of ${page.count} matching documents in one page, so the selection can't be bound to one approval. Narrow the filters and run it in parts. Nothing was changed.`
+              );
+            }
             const excluded = new Set(excluded_documents ?? []);
-            return (page.results ?? []).map((d) => d.id).filter((id) => !excluded.has(id));
+            return results.map((d) => d.id).filter((id) => !excluded.has(id));
           },
           describe: async (ids) => summaryFor(ids.length, await describeDocumentIds(api, ids)),
         });

@@ -22,7 +22,7 @@ describe("isLocalOrPrivateHost", () => {
 
 describe("isPrivateNetworkHost (cleartext Paperless URLs without opting in)", () => {
   for (const host of [
-    "localhost", "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.10", "169.254.1.1", "[::1]", "[fd00::1]", "[fc00::5]",
+    "localhost", "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.10", "169.254.1.1", "100.64.0.1", "100.101.102.103", "100.127.255.254", "[::1]", "[fd00::1]", "[fc00::5]",
     "[fe80::1]", "[febf::1]", "paperless", "paperless-ngx", "PAPERLESS", "nas.local", "paperless.lan", "paperless.internal",
     "paperless.home.arpa", "a.b.home.arpa", "Paperless.LAN",
   ]) {
@@ -32,7 +32,7 @@ describe("isPrivateNetworkHost (cleartext Paperless URLs without opting in)", ()
   for (const host of [
     "paperless.example.com", "8.8.8.8", "[2001:db8::1]", "[fec0::1]", "paperless.", "paperless.lan.", "local.example.com",
     "paperless.localhost.evil.example", "x.lan.evil.example", "home.arpa.evil", "-paperless", "paper_less", "",
-    "paperless..lan", "172.32.0.1", "169.255.0.1", "0.0.0.123",
+    "paperless..lan", "172.32.0.1", "169.255.0.1", "0.0.0.123", "100.63.255.255", "100.128.0.1",
   ]) {
     test(`${JSON.stringify(host)} may be public`, () => assert.equal(isPrivateNetworkHost(host), false));
   }

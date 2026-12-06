@@ -114,7 +114,7 @@ if (!insecureHttpAllowed) {
     const host = parsed.hostname;
     if (!isPrivateNetworkHost(host)) {
       fail(
-        `PAPERLESS_URL uses http:// to ${host}, which may be a public host, so your Paperless token would travel unencrypted. Use https://. Without a setting, http:// is only accepted for localhost, private IP addresses, single-label host names (e.g. a Kubernetes service "paperless") and names ending in .local, .lan, .internal or .home.arpa. If this host is on a network you trust, set PAPERLESS_ALLOW_INSECURE_HTTP=true (or --allowInsecureHttp; in Claude Desktop the extension's "Allow insecure HTTP" setting).`
+        `PAPERLESS_URL uses http:// to ${host}, which may be a public host, so your Paperless token would travel unencrypted. Use https://. Without a setting, http:// is only accepted for localhost, private and Tailscale IP addresses, single-label host names (e.g. a Kubernetes service "paperless") and names ending in .local, .lan, .internal or .home.arpa. If this host is on a network you trust, set PAPERLESS_ALLOW_INSECURE_HTTP=true (or --allowInsecureHttp; in Claude Desktop the extension's "Allow insecure HTTP" setting).`
       );
     }
     console.error(

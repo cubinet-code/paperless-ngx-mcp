@@ -47,6 +47,12 @@ describe("share links & bundles (e2e)", () => {
     const listed = await harness.callTool<{ results: Bundle[] }>("list_share_link_bundles", { page_size: 100 });
     assert.ok(listed.results.some((b) => b.id === bundle.id));
 
+    // Paperless refuses a rebuild while the first build is still running.
+    for (let i = 0; i < 60; i++) {
+      const { status } = await harness.callTool<Bundle>("get_share_link_bundle", { id: bundle.id });
+      if (status !== "pending" && status !== "processing") break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
     const rebuilt = await harness.callTool<Bundle>("rebuild_share_link_bundle", { id: bundle.id });
     assert.equal(rebuilt.id, bundle.id);
 

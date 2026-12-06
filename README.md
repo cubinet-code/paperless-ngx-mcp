@@ -219,7 +219,7 @@ Documents are text from outside: a scanned letter, a forwarded email, a PDF a st
 Every Paperless call carries your API token, which `http://` sends unencrypted. Use `https://` where you can. With `http://` the server:
 
 - starts silently for `localhost`, `127.0.0.1` or `[::1]`;
-- starts with one warning for a host that by its form is on a private network: a private or link-local IP address (`10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`), a single-label name such as the Kubernetes or Docker service `paperless`, or a name ending in `.local`, `.lan`, `.internal` or `.home.arpa`;
+- starts with one warning for a host that by its form is on a private network: a private or link-local IP address (`10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`, Tailscale's `100.64–127.x`, `fc00::/7`, `fe80::/10`), a single-label name such as the Kubernetes or Docker service `paperless`, or a name ending in `.local`, `.lan`, `.internal` or `.home.arpa`;
 - refuses to start for any other host, which may be public, and names the host.
 
 If that other host really is on a network you trust, set `PAPERLESS_ALLOW_INSECURE_HTTP=true` (`--allowInsecureHttp`; Claude Desktop: **Allow insecure HTTP**). It also hides the warning. Over HTTP, an in-cluster host name such as `http://paperless:8000` must also be listed in Paperless's own `PAPERLESS_ALLOWED_HOSTS`; otherwise Paperless rejects the server's token checks and clients get `503` (the server log names the cause).

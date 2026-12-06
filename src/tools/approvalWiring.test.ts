@@ -582,6 +582,33 @@ describe("a filter selection is bound to the ids the prompt showed (I2)", () => 
     ]);
   });
 
+  test("a selection Paperless returns only in part is refused before the prompt", async () => {
+    const paperless = fakePaperless();
+    const api = new Proxy(paperless.api, {
+      get: (target, prop) =>
+        prop === "getDocuments"
+          ? async (query?: string) => {
+              const page = await target.getDocuments(query);
+              return { ...page, results: page.results.slice(0, -1) };
+            }
+          : Reflect.get(target, prop),
+    });
+    const asked: ApprovalRequest[] = [];
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api, undefined, async (_ctx, request) => {
+      asked.push(request);
+      return "approved";
+    });
+    const tool = tools.get("edit_documents_bulk")!;
+    const args = { all: true, filters: { correspondent__id: 12 }, method: "delete", confirm: true };
+    await assert.rejects(
+      async () => tool.callback(z.object(tool.schema as z.ZodRawShape).parse(args)),
+      /can't be bound to one approval/
+    );
+    assert.equal(asked.length, 0);
+    assert.deepEqual(paperless.writes, []);
+  });
+
   test("more matches than one approval covers is refused before the prompt", async () => {
     const { call, asked, writes } = setup();
     const many = Array.from({ length: 10_001 }, (_, i) => 1000 + i);
