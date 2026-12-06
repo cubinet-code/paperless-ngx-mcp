@@ -4,6 +4,7 @@ import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnha
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { BulkEditParameters, Document } from "../api/types";
 import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
+import { ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import {
   approvalConfirmField,
@@ -110,7 +111,8 @@ export function registerDocumentTools(
   server: McpServer,
   api: PaperlessAPI,
   fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY,
-  approval: ApprovalGate = createApprovalGate("off")
+  approval: ApprovalGate = createApprovalGate("off"),
+  profile: Profile = "full"
 ) {
   server.registerTool(
     "edit_documents_bulk",
@@ -247,6 +249,15 @@ export function registerDocumentTools(
       annotations: Annotations.BULK_EDIT,
     },
     withErrorHandling(async (args, ctx) => {
+      // Profile limits come first: a refused call must never reach an approval prompt.
+      if (profile !== "full") {
+        if (!ORGANIZE_BULK_METHODS.includes(args.method)) {
+          throw profileRefusal(profile, `Bulk method ${args.method}`);
+        }
+        if (args.method === "reprocess" && args.remote_ocr) {
+          throw profileRefusal(profile, "Reprocessing with remote OCR");
+        }
+      }
       if (args.method === "delete") requireConfirm(args.confirm);
       const {
         documents,
@@ -761,6 +772,9 @@ export function registerDocumentTools(
       annotations: Annotations.UPDATE,
     },
     withErrorHandling(async (args, ctx) => {
+      if (profile !== "full" && args.owner !== undefined) {
+        throw profileRefusal(profile, "Changing a document's owner");
+      }
       const { id, add_tags, remove_tags, confirm, ...updateData } = args;
       const deltaTags = add_tags !== undefined || remove_tags !== undefined;
       if (deltaTags && updateData.tags !== undefined) {

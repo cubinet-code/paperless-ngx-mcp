@@ -8,6 +8,7 @@ import { parseApprovalMode, type ApprovalMode } from "./approval";
 import { createHttpApp } from "./httpApp";
 import { paperlessTokenVerifier } from "./httpAuth";
 import { MAX_SESSIONS, MAX_SESSIONS_PER_TOKEN, SESSION_IDLE_MINUTES } from "./httpSessions";
+import { parseProfile, type Profile } from "./profiles";
 import { createServer } from "./server";
 
 const {
@@ -23,6 +24,7 @@ const {
     publicUrl,
     fileRoot,
     approval,
+    profile,
     maxSessions,
     sessionIdleMinutes,
   },
@@ -39,6 +41,7 @@ const {
     publicUrl: { type: "string", default: "" },
     fileRoot: { type: "string" },
     approval: { type: "string" },
+    profile: { type: "string" },
     // Accepted so existing command lines keep parsing; HTTP mode no longer has sessions.
     maxSessions: { type: "string" },
     sessionIdleMinutes: { type: "string" },
@@ -75,10 +78,16 @@ try {
 } catch (err) {
   fail((err as Error).message);
 }
+let resolvedProfile: Profile = "full";
+try {
+  resolvedProfile = parseProfile(profile || process.env.PAPERLESS_PROFILE || undefined);
+} catch (err) {
+  fail((err as Error).message);
+}
 
 if (!resolvedBaseUrl) {
   fail(
-    "Usage: paperless-ngx-mcp --baseUrl <url> [--http] [--port <port>] [--host <address>] [--fileRoot <dir>]",
+    "Usage: paperless-ngx-mcp --baseUrl <url> [--http] [--port <port>] [--host <address>] [--fileRoot <dir>] [--profile read|organize|full]",
     "Set PAPERLESS_URL, and for stdio mode PAPERLESS_API_KEY, in the environment."
   );
 }
@@ -152,6 +161,7 @@ function startHttp() {
     allowedOrigins: origins,
     auth,
     approval: resolvedApproval,
+    profile: resolvedProfile,
   });
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
@@ -172,7 +182,7 @@ function startStdio() {
     : { mode: "local" as const };
   // serveStdio negotiates the protocol era per connection, so 2025-era and
   // 2026-07-28 clients are both served from the same factory.
-  serveStdio(() => createServer(api, resolvedPublicUrl, { fileInput, approval: resolvedApproval }), {
+  serveStdio(() => createServer(api, resolvedPublicUrl, { fileInput, approval: resolvedApproval, profile: resolvedProfile }), {
     transport: new StdioServerTransport(process.stdin, process.stdout, {
       maxBufferSize: STDIO_MAX_MESSAGE_BYTES,
     }),

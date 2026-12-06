@@ -4,6 +4,7 @@ import { createMcpHandler, isLegacyRequest, legacyStatelessFallback, type AuthIn
 import express from "express";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import type { ApprovalMode } from "./approval";
+import type { Profile } from "./profiles";
 import { createTokenAuth, type TokenVerdict } from "./httpAuth";
 import { createLegacySessions } from "./httpSessions";
 import { createServer } from "./server";
@@ -41,6 +42,8 @@ export interface HttpAppOptions {
   auth: HttpAuthMode;
   /** Whether critical actions ask a human first. Defaults to `ask`. */
   approval?: ApprovalMode;
+  /** Which tools are registered. Defaults to `full`. */
+  profile?: Profile;
   maxRequestBodyBytes?: number;
 }
 
@@ -64,6 +67,7 @@ export function createHttpApp({
   allowedOrigins,
   auth,
   approval = "ask",
+  profile = "full",
   maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
 }: HttpAppOptions): HttpApp {
   const factory = (authInfo: AuthInfo | undefined) => {
@@ -79,7 +83,7 @@ export function createHttpApp({
       api = new PaperlessAPI(baseUrl, authInfo.token);
       tokenHash = hash;
     }
-    return createServer(api, publicUrl, { fileInput: { mode: "http" }, approval, tokenHash });
+    return createServer(api, publicUrl, { fileInput: { mode: "http" }, approval, tokenHash, profile });
   };
   const onerror = (error: Error) => console.error("MCP HTTP error:", error.message);
   const modern = createMcpHandler((ctx) => factory(ctx.authInfo), {

@@ -1,0 +1,221 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/server";
+import { z, type ZodRawShape } from "zod";
+import type { ApprovalGate } from "./approval";
+import { ORGANIZE_BULK_METHODS, parseProfile, TOOL_PROFILES, type Profile } from "./profiles";
+import { createServer } from "./server";
+import { registerDocumentTools } from "./tools/documents";
+import { createMockApi, createMockServer } from "./tools/test-helpers";
+
+const RANK: Record<Profile, number> = { read: 0, organize: 1, full: 2 };
+const namesUpTo = (profile: Profile) =>
+  Object.entries(TOOL_PROFILES)
+    .filter(([, min]) => RANK[min] <= RANK[profile])
+    .map(([name]) => name)
+    .sort();
+
+async function connect(profile?: Profile, elicit?: () => never) {
+  const server = createServer(createMockApi(), undefined, { profile });
+  const client = new Client({ name: "profile-test", version: "0" }, { capabilities: elicit ? { elicitation: { form: {} } } : {} });
+  if (elicit) client.setRequestHandler("elicitation/create", async () => elicit());
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  return client;
+}
+
+const toolsOf = async (profile?: Profile) => {
+  const client = await connect(profile);
+  try {
+    return (await client.listTools()).tools;
+  } finally {
+    await client.close();
+  }
+};
+
+describe("parseProfile", () => {
+  test("unset means full; the three names are accepted", () => {
+    assert.equal(parseProfile(undefined), "full");
+    for (const p of ["read", "organize", "full"] as const) assert.equal(parseProfile(p), p);
+  });
+
+  test("anything else is refused with the valid values listed", () => {
+    for (const bad of ["", "admin", "FULL", "Read"]) {
+      assert.throws(() => parseProfile(bad), /PAPERLESS_PROFILE \/ --profile.*"read", "organize" or "full"/);
+    }
+  });
+});
+
+describe("tool profiles", () => {
+  test("every registered tool has exactly one profile", async () => {
+    const registered = (await toolsOf("full")).map((t) => t.name).sort();
+    assert.deepEqual(registered, Object.keys(TOOL_PROFILES).sort());
+  });
+
+  test("read profile registers only read tools", async () => {
+    const tools = await toolsOf("read");
+    assert.deepEqual(tools.map((t) => t.name).sort(), namesUpTo("read"));
+    for (const tool of tools) {
+      assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is in read but isn't annotated read-only`);
+    }
+  });
+
+  test("organize registers read plus organize tools, and full registers everything", async () => {
+    assert.deepEqual((await toolsOf("organize")).map((t) => t.name).sort(), namesUpTo("organize"));
+    assert.deepEqual((await toolsOf()).map((t) => t.name).sort(), namesUpTo("full"));
+  });
+
+  test("the spec's placements hold", () => {
+    const expect: Record<string, Profile> = {
+      get_filing_options: "read",
+      test_storage_path: "read",
+      download_documents_bulk: "read",
+      get_document_suggestions: "read",
+      update_document: "organize",
+      post_document: "organize",
+      create_document_note: "organize",
+      restore_from_trash: "organize",
+      acknowledge_tasks: "organize",
+      edit_documents_bulk: "organize",
+      email_document: "full",
+      get_document_ai_suggestions: "full",
+      create_share_link: "full",
+      create_workflow: "full",
+      test_mail_account: "full",
+      process_mail_account: "full",
+      delete_document_note: "full",
+      delete_tag: "full",
+      empty_trash: "full",
+      edit_tags_bulk: "full",
+    };
+    for (const [name, profile] of Object.entries(expect)) assert.equal(TOOL_PROFILES[name], profile, name);
+  });
+});
+
+describe("organize limits on documents tools", () => {
+  const FULL_ONLY_METHODS = [
+    "set_permissions", "delete", "merge", "split", "delete_pages", "edit_pdf", "remove_password", "run_workflow",
+  ];
+
+  function setup(profile: Profile) {
+    const asked: unknown[] = [];
+    const gate: ApprovalGate = async (_ctx, request) => {
+      asked.push(request);
+      return "approved";
+    };
+    const writes: unknown[] = [];
+    // Every other API call throws "not mocked": a refusal that read anything first would show.
+    const api = createMockApi({
+      bulkEditDocuments: async (...args: unknown[]) => {
+        writes.push(args);
+        return { result: "OK" };
+      },
+      updateDocument: async (id: number, data: unknown) => {
+        writes.push([id, data]);
+        return { id, ...(data as object) };
+      },
+    });
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api, undefined, gate, profile);
+    const call = (name: string, args: Record<string, unknown>) => {
+      const tool = tools.get(name)!;
+      return tool.callback(z.object(tool.schema as ZodRawShape).parse(args), {} as never);
+    };
+    return { call, asked, writes };
+  }
+
+  test("the organize list is exactly the spec's", () => {
+    assert.deepEqual(
+      [...ORGANIZE_BULK_METHODS].sort(),
+      ["add_tag", "modify_custom_fields", "modify_tags", "remove_tag", "reprocess", "rotate", "set_correspondent", "set_document_type", "set_storage_path"].sort()
+    );
+  });
+
+  test("organize refuses full-only bulk methods with a message naming PAPERLESS_PROFILE", async () => {
+    const { call, asked, writes } = setup("organize");
+    for (const method of FULL_ONLY_METHODS) {
+      await assert.rejects(
+        call("edit_documents_bulk", { method, documents: [1], confirm: true }),
+        /PAPERLESS_PROFILE=full/,
+        method
+      );
+    }
+    assert.deepEqual(writes, []);
+    assert.deepEqual(asked, []);
+  });
+
+  test("organize refuses reprocess with remote_ocr, but allows plain reprocess", async () => {
+    const { call, writes } = setup("organize");
+    await assert.rejects(call("edit_documents_bulk", { method: "reprocess", documents: [1], remote_ocr: true }), /PAPERLESS_PROFILE=full/);
+    assert.deepEqual(writes, []);
+    // remote_ocr: false is not a use of the remote engine.
+    await assert.doesNotReject(call("edit_documents_bulk", { method: "reprocess", documents: [1], remote_ocr: false }));
+    assert.equal(writes.length, 1);
+  });
+
+  test("organize allows every method on its list", async () => {
+    const { call, writes } = setup("organize");
+    for (const method of ORGANIZE_BULK_METHODS) {
+      await call("edit_documents_bulk", { method, documents: [1], correspondent: 2, document_type: 2, storage_path: 2, tag: 2, add_tags: [1], degrees: 90 });
+    }
+    assert.equal(writes.length, ORGANIZE_BULK_METHODS.length);
+  });
+
+  test("full still allows every method", async () => {
+    const { call, writes } = setup("full");
+    await call("edit_documents_bulk", { method: "merge", documents: [1, 2] });
+    assert.equal(writes.length, 1);
+  });
+
+  test("organize refuses update_document with owner (even null), and allows other fields", async () => {
+    const { call, asked, writes } = setup("organize");
+    await assert.rejects(call("update_document", { id: 1, owner: 5 }), /PAPERLESS_PROFILE=full/);
+    await assert.rejects(call("update_document", { id: 1, owner: null }), /PAPERLESS_PROFILE=full/);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(asked, []);
+    await call("update_document", { id: 1, title: "New" });
+    assert.deepEqual(writes, [[1, { title: "New" }]]);
+  });
+
+  test("a profile refusal comes before the approval prompt", async () => {
+    const prompts: string[] = [];
+    const server = createServer(createMockApi(), undefined, { profile: "organize" });
+    const client = new Client({ name: "profile-test", version: "0" }, { capabilities: { elicitation: { form: {} } } });
+    client.setRequestHandler("elicitation/create", async (request) => {
+      prompts.push((request.params as { message: string }).message);
+      return { action: "accept", content: { approve: true } };
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    try {
+      for (const [name, args] of [
+        ["edit_documents_bulk", { method: "delete", documents: [7], confirm: true }],
+        ["edit_documents_bulk", { method: "run_workflow", documents: [7], workflow: 3 }],
+        ["update_document", { id: 7, owner: 9 }],
+      ] as const) {
+        const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
+        assert.equal(result.isError, true, name);
+        assert.match(JSON.stringify(result.content), /PAPERLESS_PROFILE=full/, name);
+      }
+      // Tools above the profile aren't there to call at all.
+      await assert.rejects(client.callTool({ name: "email_document", arguments: { id: 7, addresses: "a@example.com", subject: "s", message: "m" } }));
+      assert.deepEqual(prompts, []);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("the server instructions state the profile", async () => {
+    for (const profile of ["read", "organize", "full"] as const) {
+      const client = await connect(profile);
+      try {
+        assert.match(client.getInstructions() ?? "", new RegExp(`access profile is "${profile}"`));
+      } finally {
+        await client.close();
+      }
+    }
+  });
+});

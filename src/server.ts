@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import { APPROVAL_SERVER_OPTIONS, createApprovalGate, type ApprovalMode } from "./approval";
+import { ORGANIZE_BULK_METHODS, restrictToProfile, type Profile } from "./profiles";
 import { registerCorrespondentTools } from "./tools/correspondents";
 import { registerCustomFieldTools } from "./tools/customFields";
 import { registerDocumentTools } from "./tools/documents";
@@ -32,12 +33,21 @@ export interface CreateServerOptions {
   approval?: ApprovalMode;
   /** SHA-256 of the caller's Paperless token (HTTP); approvals are bound to it. */
   tokenHash?: string;
+  /** Which tools are registered: `read`, `organize` or `full` (default). */
+  profile?: Profile;
 }
+
+/** What the agent is told about the access profile, so it can explain a missing tool. */
+const PROFILE_NOTES: Record<Profile, string> = {
+  read: "Only tools that read Paperless are available; nothing can be changed.",
+  organize: `Reading and everyday filing are available (tags, correspondents, document types, custom fields, storage paths, saved views, notes, uploads, versions). edit_documents_bulk is limited to the methods ${ORGANIZE_BULK_METHODS.join(", ")} (reprocess without remote_ocr), and update_document can't change an owner. Emailing, share links, workflows, mail accounts and rules, permissions changes, deleting, merging, splitting and the other bulk methods are not available.`,
+  full: "Every tool is available.",
+};
 
 export function createServer(
   api: PaperlessAPI,
   publicUrl: string | undefined,
-  { fileInput = DEFAULT_FILE_INPUT_POLICY, approval = "ask", tokenHash }: CreateServerOptions = {}
+  { fileInput = DEFAULT_FILE_INPUT_POLICY, approval = "ask", tokenHash, profile = "full" }: CreateServerOptions = {}
 ): McpServer {
   const server = new McpServer(
     { name: "paperless-ngx", version },
@@ -77,6 +87,12 @@ Quick tool-selection guide:
 | Inspect or fix how mail is imported | list_mail_rules / update_mail_rule |
 | Check which Paperless version is running | get_system_status |
 | Know every tag, correspondent, document type, storage path and custom field before filing | get_filing_options (one call) |
+
+This server's access profile is "${profile}". ${PROFILE_NOTES[profile]}${
+        profile === "full"
+          ? ""
+          : " If the user asks for something you have no tool for, say that this profile excludes it and that the user can allow it by setting PAPERLESS_PROFILE=full (or --profile full)."
+      }
       `,
       // The tool and prompt lists never change at runtime. Saying so keeps
       // 2026-era clients from holding a subscriptions/listen stream open.
@@ -92,18 +108,20 @@ Quick tool-selection guide:
   // at initialize, which only this server instance saw.
   const gate = createApprovalGate(approval, tokenHash, () => server.server.getClientCapabilities());
 
-  registerDocumentTools(server, api, fileInput, gate);
-  registerDocumentVersionTools(server, api, fileInput);
-  registerTagTools(server, api);
-  registerCorrespondentTools(server, api);
-  registerDocumentTypeTools(server, api);
-  registerCustomFieldTools(server, api);
-  registerStoragePathTools(server, api);
-  registerSavedViewTools(server, api);
-  registerShareLinkTools(server, api, gate);
-  registerWorkflowTools(server, api, gate);
-  registerMailTools(server, api, gate);
-  registerSystemTools(server, api);
+  // Tools above the profile are never registered, so the agent doesn't see them.
+  const tools = restrictToProfile(server, profile);
+  registerDocumentTools(tools, api, fileInput, gate, profile);
+  registerDocumentVersionTools(tools, api, fileInput);
+  registerTagTools(tools, api);
+  registerCorrespondentTools(tools, api);
+  registerDocumentTypeTools(tools, api);
+  registerCustomFieldTools(tools, api);
+  registerStoragePathTools(tools, api);
+  registerSavedViewTools(tools, api);
+  registerShareLinkTools(tools, api, gate);
+  registerWorkflowTools(tools, api, gate);
+  registerMailTools(tools, api, gate);
+  registerSystemTools(tools, api);
   registerPrompts(server);
 
   return server;
