@@ -13,7 +13,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for [Paperle
 
 - **Complete, and it stays that way.** A CI test checks every endpoint in Paperless's `/api/schema/` against the tools here and fails when upstream adds one that is neither wrapped nor deliberately skipped.
 - **Tested against real Paperless.** The end-to-end suite runs the tools against a live Paperless-ngx 3.5.1 container, not mocks.
-- **Asks before it breaks things.** Actions that send data out of Paperless or change many documents at once (emailing, public share links, mail logins, workflows that email or call webhooks, bulk deletes) [ask you in a prompt](#security) first; every `delete_*` tool, `empty_trash`, `merge_documents_as_versions` and bulk `delete` require `confirm: true`; optional access profiles limit what the assistant can do at all; bulk edits across "all matching documents" refuse filters Paperless would silently ignore; and the [`triage_inbox`](#triage_inbox) prompt proposes changes and waits for your go-ahead before writing anything.
+- **Asks before it breaks things.** Actions that send data out of Paperless or destroy or hand over many documents at once (emailing, public share links, mail logins and login tests, mail rules that delete or move mail, workflows that email, call webhooks, trash documents or change permissions, bulk deletes, emptying the trash) [ask you in a prompt](#security) first; every `delete_*` tool, `empty_trash`, `merge_documents_as_versions` and bulk `delete` require `confirm: true`; optional access profiles limit what the assistant can do at all; bulk edits across "all matching documents" refuse filters Paperless would silently ignore; and the [`triage_inbox`](#triage_inbox) prompt proposes changes and waits for your go-ahead before writing anything.
 - **Easy to allowlist.** Verb-first tool names (`list_*`, `get_*`, `delete_*`, …) group into [one permission wildcard each](#tool-naming-convention-for-permission-allowlists).
 - **Install it your way:** `npx`, a Docker image, a one-click Claude Desktop extension, or the official MCP Registry.
 
@@ -117,7 +117,7 @@ docker run -d -p 127.0.0.1:3000:3000 \
 | `PAPERLESS_FILE_ROOT` | no | stdio only: a folder the server may read uploads from by path (see [Uploading files](#uploading-files)). Without it, files must be sent as base64. |
 | `PAPERLESS_APPROVAL` | no | `ask` (default) or `off`. With `ask`, a human approves outbound and mass-destructive actions in a prompt (see [Security](#security)). Flag: `--approval`. Claude Desktop: the extension's **Approval** setting. |
 | `PAPERLESS_PROFILE` | no | `full` (default), `organize` or `read`: which tools the assistant gets (see [Access profiles](#access-profiles)). Flag: `--profile`. Claude Desktop: the extension's **Profile** setting. |
-| `PAPERLESS_ALLOW_INSECURE_HTTP` | no | `true` allows a `PAPERLESS_URL` that starts with `http://` and isn't loopback, e.g. a private in-cluster service. Otherwise the server refuses to start. Flag: `--allowInsecureHttp`. Claude Desktop: the extension's **Allow insecure HTTP** setting. |
+| `PAPERLESS_ALLOW_INSECURE_HTTP` | no | `true` allows a `PAPERLESS_URL` that starts with `http://` to a host that may be public (see [Plain `http://` Paperless URLs](#plain-http-paperless-urls)); without it the server refuses to start for such a host. Private-network hosts work without it, with a warning that this setting hides. Flag: `--allowInsecureHttp`. Claude Desktop: the extension's **Allow insecure HTTP** setting. |
 | `PAPERLESS_MCP_HOST` | no | HTTP only: address to listen on. Default `127.0.0.1`. |
 | `PAPERLESS_MCP_ALLOWED_HOSTS` | no | HTTP only: extra host names clients may use (comma-separated), e.g. your `*.ts.net` name. Loopback names are always allowed. |
 | `PAPERLESS_MCP_ALLOWED_ORIGINS` | no | HTTP only: extra browser origins (host names) allowed to call the server. Requests without an `Origin` header, which is what MCP clients send, are not affected. |
@@ -147,7 +147,7 @@ Things you can ask Claude (or any MCP-aware assistant):
 
 ## Security
 
-**A default install needs no new settings.** The protections below are on out of the box (approval prompts), or optional (profiles). Read on only if you want to tighten things or an action gets refused.
+**Most installs need no new settings.** The protections below are on out of the box (approval prompts), or optional (profiles). You need a setting only if your MCP client can't show approval prompts (`PAPERLESS_APPROVAL=off`, below) or `PAPERLESS_URL` uses `http://` to a host that may be public (`PAPERLESS_ALLOW_INSECURE_HTTP=true`, [below](#plain-http-paperless-urls)). Read on if you want to tighten things or an action gets refused.
 
 ### Approval prompts
 
@@ -156,17 +156,22 @@ With `PAPERLESS_APPROVAL=ask` (the default) the assistant has to get your OK in 
 - `email_document`
 - `create_share_link` and `create_share_link_bundle` (anyone with the link can download)
 - `create_mail_account`, and `update_mail_account` when it changes where Paperless logs in or sets a new password
-- `create_workflow`, `create_workflow_action`, `update_workflow` and `update_workflow_action` when they create or change an email or webhook action
-- `edit_documents_bulk` with method `delete`, `delete_pages` or `set_permissions`; `merge`, `split`, `edit_pdf` or `remove_password` when they delete the originals; and `run_workflow` when the workflow emails or calls webhooks
+- `test_mail_account`, unless it tests a saved account's stored login (its `id`, the masked password and the same server, port, security and username): any other test sends a login attempt to the server you name
+- `create_mail_rule` and `update_mail_rule` when the rule deletes or moves processed mail, or such a rule moves to another account, folder or target folder
+- `create_workflow`, `create_workflow_action`, `update_workflow` and `update_workflow_action` when they create or change an action that emails, calls a webhook, moves documents to the trash, or sets or removes owner and permissions
+- `edit_documents_bulk` with method `delete`, `delete_pages` or `set_permissions`; `merge`, `split`, `edit_pdf` or `remove_password` when they delete the originals; and `run_workflow` when the workflow has any of those workflow actions
+- `empty_trash` (permanent deletion), showing how many documents and the first titles
 - `update_document` when it changes the owner
 
-Why: a document can contain text that tries to steer the assistant (prompt injection, below). These are the actions that send your data out of Paperless or are hard to undo, so a person decides, with a summary built from what Paperless itself reports. The prompt is bound to the exact arguments and to your token, and an answer works once.
+Renaming, or sending an action back unchanged, never asks. When one of these bulk changes selects documents with `all: true` and filters, the prompt counts the matching documents and exactly those are changed (by id, at most 10,000), even if more match by the time you approve; `empty_trash` works the same way.
+
+Why: a document can contain text that tries to steer the assistant (prompt injection, below). These are the actions that send your data out of Paperless or are hard to undo, so a person decides, with a summary built from what Paperless itself reports. Documents are named by id, title, original file name and the date they were added, since the assistant can change a title without asking. The prompt is bound to the exact arguments and to your token, and an answer works once.
 
 - **Prompts need a client that can show them** (MCP elicitation). If yours can't, the action is refused with a message naming `PAPERLESS_APPROVAL=off` (Claude Desktop: the extension's **Approval** setting) and nothing is changed.
 - **Turn it off** with `PAPERLESS_APPROVAL=off` or `--approval off`. These actions then run when the call passes `confirm: true`. That guards against honest mistakes, but nobody reads it: it is not a human check.
-- **Answer within 5 minutes.** If an approval takes longer than that, the call comes back as an MCP error `-32602`; just ask again.
+- **Answer within 2 minutes.** With 2025-era clients (most clients today, e.g. Claude Code and Codex) a prompt left unanswered for 120 seconds ends the call with an error, and nothing is changed; just ask again. Clients on the 2026 protocol carry the approval themselves and have 5 minutes; an answer after that is an MCP error `-32602` ("Invalid or expired requestState"), and nothing is changed.
 - **Over HTTP**, 2025-era clients need a session for prompts (see [HTTP](#http-streamable-http-transport)).
-- **Limits.** The prompt is only as strong as who answers it. A malicious or compromised MCP client can answer prompts itself, and a host that auto-approves prompts defeats the check. Prompts also don't cover everything: `delete_*`, `empty_trash`, `merge_documents_as_versions` and `process_mail_account` need only `confirm: true`. For those, add a client-side rule (below) or use a profile.
+- **Limits.** The prompt is only as strong as who answers it. A malicious or compromised MCP client can answer prompts itself, and a host that auto-approves prompts defeats the check. Prompts also don't cover everything: `delete_*` and `merge_documents_as_versions` need only `confirm: true`, and `process_mail_account` (which fetches mail now and runs the account's rules) needs nothing. Prompts check what an action does, not every later change to when it runs: editing a workflow's triggers or a mail rule's filters doesn't ask, so an approved workflow or rule can be widened without a prompt. For those, add a client-side rule (below) or use a profile.
 
 `get_system_status` reports the active profile and approval mode under `mcp_server`, next to the server version.
 
@@ -211,7 +216,13 @@ Documents are text from outside: a scanned letter, a forwarded email, a PDF a st
 
 ### Plain `http://` Paperless URLs
 
-Every Paperless call carries your API token, so the server refuses to start when `PAPERLESS_URL` starts with `http://` unless it points at `localhost`, `127.0.0.1` or `[::1]`. Use `https://`. If the link really is private (a Kubernetes service, a Docker network), set `PAPERLESS_ALLOW_INSECURE_HTTP=true` (`--allowInsecureHttp`; Claude Desktop: **Allow insecure HTTP**). Over HTTP, an in-cluster host name such as `http://paperless:8000` must also be listed in Paperless's own `PAPERLESS_ALLOWED_HOSTS`; otherwise Paperless rejects the server's token checks and clients get `503` (the server log names the cause).
+Every Paperless call carries your API token, which `http://` sends unencrypted. Use `https://` where you can. With `http://` the server:
+
+- starts silently for `localhost`, `127.0.0.1` or `[::1]`;
+- starts with one warning for a host that by its form is on a private network: a private or link-local IP address (`10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`), a single-label name such as the Kubernetes or Docker service `paperless`, or a name ending in `.local`, `.lan`, `.internal` or `.home.arpa`;
+- refuses to start for any other host, which may be public, and names the host.
+
+If that other host really is on a network you trust, set `PAPERLESS_ALLOW_INSECURE_HTTP=true` (`--allowInsecureHttp`; Claude Desktop: **Allow insecure HTTP**). It also hides the warning. Over HTTP, an in-cluster host name such as `http://paperless:8000` must also be listed in Paperless's own `PAPERLESS_ALLOWED_HOSTS`; otherwise Paperless rejects the server's token checks and clients get `503` (the server log names the cause).
 
 Mail follows the same idea: a mail account with unencrypted IMAP (`imap_security` 1) is only accepted for `localhost` or private addresses, and a stored mail password is never sent to a different server than the one it was saved for (changing the server, port, security or username needs the password again).
 
