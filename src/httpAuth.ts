@@ -105,7 +105,8 @@ export function createTokenAuth({
           refuse(res, 401, 'Bearer realm="paperless-ngx-mcp", error="invalid_token"', "Paperless did not accept this token.");
           return;
         }
-        const auth: AuthInfo = { token, clientId: hash.slice(0, 12), scopes: [] };
+        // The full hash binds approvals to this token (see createApprovalGate).
+        const auth: AuthInfo = { token, clientId: hash.slice(0, 12), scopes: [], extra: { tokenHash: hash } };
         (req as Request & { auth?: AuthInfo }).auth = auth;
         next();
       },

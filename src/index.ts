@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { PaperlessAPI } from "./api/PaperlessAPI";
+import { parseApprovalMode, type ApprovalMode } from "./approval";
 import { createHttpApp } from "./httpApp";
 import { paperlessTokenVerifier } from "./httpAuth";
 import { createServer } from "./server";
@@ -20,6 +21,7 @@ const {
     insecureNoAuth,
     publicUrl,
     fileRoot,
+    approval,
     maxSessions,
     sessionIdleMinutes,
   },
@@ -35,6 +37,7 @@ const {
     insecureNoAuth: { type: "boolean", default: false },
     publicUrl: { type: "string", default: "" },
     fileRoot: { type: "string" },
+    approval: { type: "string" },
     // Accepted so existing command lines keep parsing; HTTP mode no longer has sessions.
     maxSessions: { type: "string" },
     sessionIdleMinutes: { type: "string" },
@@ -65,6 +68,12 @@ const resolvedPublicUrl =
 const resolvedPort = port ? parseInt(port, 10) : 3000;
 const resolvedHost = host || process.env.PAPERLESS_MCP_HOST || "127.0.0.1";
 const resolvedFileRoot = fileRoot || process.env.PAPERLESS_FILE_ROOT || undefined;
+let resolvedApproval: ApprovalMode = "ask";
+try {
+  resolvedApproval = parseApprovalMode(approval || process.env.PAPERLESS_APPROVAL || undefined);
+} catch (err) {
+  fail((err as Error).message);
+}
 
 if (!resolvedBaseUrl) {
   fail(
@@ -141,6 +150,7 @@ function startHttp() {
     allowedHosts: hosts,
     allowedOrigins: origins,
     auth,
+    approval: resolvedApproval,
   });
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
@@ -161,7 +171,7 @@ function startStdio() {
     : { mode: "local" as const };
   // serveStdio negotiates the protocol era per connection, so 2025-era and
   // 2026-07-28 clients are both served from the same factory.
-  serveStdio(() => createServer(api, resolvedPublicUrl, { fileInput }), {
+  serveStdio(() => createServer(api, resolvedPublicUrl, { fileInput, approval: resolvedApproval }), {
     transport: new StdioServerTransport(process.stdin, process.stdout, {
       maxBufferSize: STDIO_MAX_MESSAGE_BYTES,
     }),

@@ -3,6 +3,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import express from "express";
 import { PaperlessAPI } from "./api/PaperlessAPI";
+import type { ApprovalMode } from "./approval";
 import { createTokenAuth, type TokenVerdict } from "./httpAuth";
 import { createServer } from "./server";
 
@@ -30,6 +31,8 @@ export interface HttpAppOptions {
   /** Hostnames accepted in an Origin header; requests without one pass. */
   allowedOrigins: string[];
   auth: HttpAuthMode;
+  /** Whether critical actions ask a human first. Defaults to `ask`. */
+  approval?: ApprovalMode;
   maxRequestBodyBytes?: number;
 }
 
@@ -50,18 +53,21 @@ export function createHttpApp({
   allowedHosts,
   allowedOrigins,
   auth,
+  approval = "ask",
   maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
 }: HttpAppOptions): HttpApp {
   const handler = createMcpHandler(
     (ctx) => {
       let api: PaperlessAPI;
+      let tokenHash: string | undefined;
       if ("insecureApi" in auth) {
         api = auth.insecureApi;
       } else {
         if (!ctx.authInfo) throw new Error("request reached the MCP handler without authentication");
         api = new PaperlessAPI(baseUrl, ctx.authInfo.token);
+        tokenHash = ctx.authInfo.extra?.tokenHash as string | undefined;
       }
-      return createServer(api, publicUrl, { fileInput: { mode: "http" } });
+      return createServer(api, publicUrl, { fileInput: { mode: "http" }, approval, tokenHash });
     },
     {
       maxRequestBodySize: maxRequestBodyBytes,

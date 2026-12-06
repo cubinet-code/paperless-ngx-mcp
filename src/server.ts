@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "./api/PaperlessAPI";
+import { APPROVAL_SERVER_OPTIONS, type ApprovalMode } from "./approval";
 import { registerCorrespondentTools } from "./tools/correspondents";
 import { registerCustomFieldTools } from "./tools/customFields";
 import { registerDocumentTools } from "./tools/documents";
@@ -27,6 +28,10 @@ import { version } from "../package.json";
 export interface CreateServerOptions {
   /** Where tools may read a `file` argument from. Defaults to base64 only. */
   fileInput?: FileInputPolicy;
+  /** Whether critical actions ask a human first. Defaults to `ask`. */
+  approval?: ApprovalMode;
+  /** SHA-256 of the caller's Paperless token (HTTP); approvals are bound to it. */
+  tokenHash?: string;
 }
 
 export function createServer(
@@ -79,6 +84,7 @@ Quick tool-selection guide:
         tools: { listChanged: false },
         prompts: { listChanged: false },
       },
+      ...APPROVAL_SERVER_OPTIONS,
     }
   );
 

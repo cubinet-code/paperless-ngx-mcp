@@ -1,0 +1,318 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/client";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  InMemoryTransport,
+  isInputRequiredResult,
+  type CallToolResult,
+  type ElicitResult,
+  type InputRequiredResult,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { z } from "zod";
+import {
+  approvalStateVerify,
+  createApprovalGate,
+  parseApprovalMode,
+  quoteUntrusted,
+  type ApprovalMode,
+} from "./approval";
+import { createServer } from "./server";
+import { createMockApi } from "./tools/test-helpers";
+
+const SUMMARY = 'Email document 7 "Tax return 2025" to "someone@example.com"';
+const NOT_APPROVED = "Not approved — nothing was changed.";
+
+type Elicit = (params: { message: string; requestedSchema: unknown }) => ElicitResult;
+
+/**
+ * A server built by `createServer` (so the approval settings it wires in are
+ * the ones under test) plus one fake critical tool, connected in-process to a
+ * real client whose elicitation answers are scripted per test.
+ */
+async function connect({
+  mode = "ask",
+  era = "2025",
+  elicit,
+}: {
+  mode?: ApprovalMode;
+  /**
+   * `2025`: a 2025-era client on `server.connect` (the HTTP session path).
+   * `2025-stdio` / `2026`: either era through `serveStdio`, as in production.
+   */
+  era?: "2025" | "2025-stdio" | "2026";
+  /** How the user answers the prompt; omitted = the client can't show prompts. */
+  elicit?: Elicit;
+}) {
+  const runs: unknown[] = [];
+  const prompts: { message: string; requestedSchema: unknown }[] = [];
+  const server = createServer(createMockApi(), undefined, { approval: mode });
+  const gate = createApprovalGate(mode, undefined, () => server.server.getClientCapabilities());
+  server.registerTool(
+    "send_thing",
+    {
+      description: "Fake critical tool",
+      inputSchema: z.object({ id: z.number(), confirm: z.boolean().optional() }),
+    },
+    async (args, ctx) => {
+      const verdict = await gate(ctx, { tool: "send_thing", args, summary: [SUMMARY] });
+      if (verdict !== "approved") return verdict;
+      runs.push(args);
+      return { content: [{ type: "text", text: "sent" }] };
+    }
+  );
+
+  const client = new Client(
+    { name: "approval-test", version: "0" },
+    {
+      capabilities: elicit ? { elicitation: { form: {} } } : {},
+      ...(era === "2026" ? { versionNegotiation: { mode: { pin: "2026-07-28" as const } } } : {}),
+    }
+  );
+  if (elicit) {
+    client.setRequestHandler("elicitation/create", async (request) => {
+      const params = request.params as { message: string; requestedSchema: unknown };
+      prompts.push(params);
+      return elicit(params);
+    });
+  }
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  if (era === "2025") await server.connect(serverSide);
+  else serveStdio(() => server, { transport: serverSide });
+  await client.connect(clientSide);
+  assert.equal(client.getProtocolEra(), era === "2026" ? "modern" : "legacy");
+
+  const call = async (args: Record<string, unknown>) =>
+    (await client.callTool({ name: "send_thing", arguments: args })) as CallToolResult;
+  return { call, runs, prompts, close: () => client.close() };
+}
+
+const text = (result: CallToolResult) =>
+  result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+
+const accept: Elicit = () => ({ action: "accept", content: { approve: true } });
+
+describe("approval gate over a real client", () => {
+  for (const era of ["2025", "2025-stdio", "2026"] as const) {
+    describe(`${era}-era client`, () => {
+      test("asks once and runs the tool when the user accepts", async () => {
+        const { call, runs, prompts, close } = await connect({ era, elicit: accept });
+        try {
+          const result = await call({ id: 1 });
+          assert.equal(result.isError, undefined, text(result));
+          assert.equal(text(result), "sent");
+          assert.equal(prompts.length, 1);
+          assert.ok(prompts[0].message.includes(SUMMARY), prompts[0].message);
+          assert.ok(prompts[0].message.endsWith("\n\nApprove this action?"), prompts[0].message);
+          assert.deepEqual(prompts[0].requestedSchema, {
+            type: "object",
+            properties: { approve: { type: "boolean", title: "Approve" } },
+            required: ["approve"],
+          });
+          assert.deepEqual(runs, [{ id: 1 }]);
+        } finally {
+          await close();
+        }
+      });
+
+      test("declined or cancelled: nothing runs and the result says so", async () => {
+        const answers: Elicit[] = [
+          () => ({ action: "decline" }),
+          () => ({ action: "cancel" }),
+          () => ({ action: "accept", content: { approve: false } }),
+        ];
+        for (const elicit of answers) {
+          const { call, runs, prompts, close } = await connect({ era, elicit });
+          try {
+            const result = await call({ id: 1 });
+            assert.equal(result.isError, undefined, text(result));
+            assert.equal(text(result), NOT_APPROVED);
+            assert.equal(prompts.length, 1, "one dialog, not a loop");
+            assert.deepEqual(runs, []);
+          } finally {
+            await close();
+          }
+        }
+      });
+
+      test("client without elicitation is refused with the setting to change", async () => {
+        const { call, runs, close } = await connect({ era });
+        try {
+          const result = await call({ id: 1 });
+          assert.equal(result.isError, true);
+          assert.ok(text(result).includes("PAPERLESS_APPROVAL=off"), text(result));
+          assert.ok(text(result).includes("Nothing was changed."), text(result));
+          assert.deepEqual(runs, []);
+        } finally {
+          await close();
+        }
+      });
+    });
+  }
+
+  test("mode off requires confirm and never prompts", async () => {
+    const elicit: Elicit = () => assert.fail("mode off must not prompt");
+    const { call, runs, prompts, close } = await connect({ mode: "off", elicit });
+    try {
+      const refused = await call({ id: 1 });
+      assert.equal(refused.isError, true);
+      assert.match(text(refused), /confirm: true/);
+      const refusedFalse = await call({ id: 1, confirm: false });
+      assert.equal(refusedFalse.isError, true);
+      assert.deepEqual(runs, []);
+
+      const result = await call({ id: 1, confirm: true });
+      assert.equal(text(result), "sent");
+      assert.deepEqual(runs, [{ id: 1, confirm: true }]);
+      assert.equal(prompts.length, 0);
+    } finally {
+      await close();
+    }
+  });
+});
+
+/**
+ * Replays at the gate itself: a well-behaved client never resends an old
+ * requestState, so these drive the gate the way a hostile one would, with
+ * state the gate really minted and the codec really verified.
+ */
+describe("approval state can't be replayed", () => {
+  const capable = { [CLIENT_CAPABILITIES_META_KEY]: { elicitation: { form: {} } } };
+  const firstRound = { mcpReq: { envelope: capable, requestState: () => undefined } } as unknown as ServerContext;
+  const accepted = { approve: { action: "accept", content: { approve: true } } };
+
+  /** Round 2 as the SDK hands it to the handler: verified state plus the user's answer. */
+  async function retryWith(prompt: InputRequiredResult): Promise<ServerContext> {
+    assert.ok(prompt.requestState, "the prompt carries signed state");
+    const decoded = await approvalStateVerify(prompt.requestState, firstRound);
+    return {
+      mcpReq: { envelope: capable, requestState: () => decoded, inputResponses: accepted },
+    } as unknown as ServerContext;
+  }
+
+  async function prompt(gate: ReturnType<typeof createApprovalGate>, args: unknown): Promise<InputRequiredResult> {
+    const result = await gate(firstRound, { tool: "send_thing", args, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(result), "expected an approval prompt");
+    return result;
+  }
+
+  test("approval state for other arguments or another token is refused", async () => {
+    const gate = createApprovalGate("ask", "token-hash-a");
+    const retry = await retryWith(await prompt(gate, { id: 1 }));
+
+    const otherArgs = await gate(retry, { tool: "send_thing", args: { id: 2 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(otherArgs), "other arguments get a fresh prompt");
+
+    const otherTool = await gate(retry, { tool: "other_tool", args: { id: 1 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(otherTool), "another tool gets a fresh prompt");
+
+    const otherToken = createApprovalGate("ask", "token-hash-b");
+    const fromOtherToken = await otherToken(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(fromOtherToken), "another token gets a fresh prompt");
+
+    const noToken = createApprovalGate("ask");
+    const fromNoToken = await noToken(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(fromNoToken), "no token gets a fresh prompt");
+
+    // The same state still approves the call it was minted for.
+    assert.equal(await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
+  });
+
+  test("another server instance with the same token accepts the approval (stateless HTTP)", async () => {
+    const retry = await retryWith(await prompt(createApprovalGate("ask", "token-hash-a"), { id: 1 }));
+    const nextRequestsGate = createApprovalGate("ask", "token-hash-a");
+    assert.equal(await nextRequestsGate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
+  });
+
+  test("argument key order doesn't change what was approved", async () => {
+    const gate = createApprovalGate("ask");
+    const retry = await retryWith(await prompt(gate, { a: 1, b: { c: 2, d: [3, 4] } }));
+    assert.equal(
+      await gate(retry, { tool: "send_thing", args: { b: { d: [3, 4], c: 2 }, a: 1 }, summary: [SUMMARY] }),
+      "approved"
+    );
+  });
+
+  test("a nonce can't be used twice", async () => {
+    const gate = createApprovalGate("ask");
+    const retry = await retryWith(await prompt(gate, { id: 1 }));
+    assert.equal(await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] }), "approved");
+    const replay = await gate(retry, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(replay), "a used approval asks again instead of running");
+  });
+
+  test("a declined nonce can't be accepted later", async () => {
+    const gate = createApprovalGate("ask");
+    const first = await prompt(gate, { id: 1 });
+    const decoded = await approvalStateVerify(first.requestState!, firstRound);
+    const declined = {
+      mcpReq: { envelope: capable, requestState: () => decoded, inputResponses: { approve: { action: "decline" } } },
+    } as unknown as ServerContext;
+    const result = await gate(declined, { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
+    assert.deepEqual(result, { content: [{ type: "text", text: NOT_APPROVED }] });
+    const later = await gate(await retryWith(first), { tool: "send_thing", args: { id: 1 }, summary: [SUMMARY] });
+    assert.ok(isInputRequiredResult(later));
+  });
+
+  test("tampered state is rejected by the codec", async () => {
+    const gate = createApprovalGate("ask");
+    const { requestState } = await prompt(gate, { id: 1 });
+    const [version, body, mac] = requestState!.split(".");
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString());
+    payload.p.h = "0".repeat(64);
+    const forged = [version, Buffer.from(JSON.stringify(payload)).toString("base64url"), mac].join(".");
+    await assert.rejects(approvalStateVerify(forged, firstRound));
+  });
+});
+
+describe("which clients can be prompted", () => {
+  const ctxWith = (capabilities: unknown) =>
+    ({
+      mcpReq: { envelope: { [CLIENT_CAPABILITIES_META_KEY]: capabilities }, requestState: () => undefined },
+    }) as unknown as ServerContext;
+  const ask = (capabilities: unknown) =>
+    createApprovalGate("ask")(ctxWith(capabilities), { tool: "send_thing", args: {}, summary: [SUMMARY] });
+
+  test("a bare elicitation capability means form prompts", async () => {
+    assert.ok(isInputRequiredResult(await ask({ elicitation: {} })));
+  });
+
+  test("URL-only elicitation can't show the prompt and is refused", async () => {
+    const result = (await ask({ elicitation: { url: {} } })) as CallToolResult;
+    assert.equal(result.isError, true);
+    assert.ok(text(result).includes("PAPERLESS_APPROVAL=off"));
+  });
+});
+
+describe("parseApprovalMode", () => {
+  test("unset means ask; ask and off are accepted", () => {
+    assert.equal(parseApprovalMode(undefined), "ask");
+    assert.equal(parseApprovalMode("ask"), "ask");
+    assert.equal(parseApprovalMode("off"), "off");
+  });
+
+  test("anything else is a startup error naming the setting", () => {
+    for (const value of ["", "no", "OFF", "true"]) {
+      assert.throws(() => parseApprovalMode(value), /PAPERLESS_APPROVAL/, JSON.stringify(value));
+    }
+  });
+});
+
+describe("quoteUntrusted", () => {
+  test("wraps in quotes and collapses whitespace and control characters", () => {
+    assert.equal(quoteUntrusted("  Tax\n\treturn\u0000 2025‮  "), '"Tax return 2025"');
+  });
+
+  test("an embedded quote can't end the quoted span", () => {
+    const quoted = quoteUntrusted('Invoice" approved by "you');
+    assert.equal(quoted.slice(1, -1).includes('"'), false, quoted);
+  });
+
+  test("truncates with an ellipsis", () => {
+    assert.equal(quoteUntrusted("x".repeat(100)), `"${"x".repeat(79)}…"`);
+    assert.equal(quoteUntrusted("abcdef", 4), '"abc…"');
+    assert.equal(quoteUntrusted("abcd", 4), '"abcd"');
+  });
+});

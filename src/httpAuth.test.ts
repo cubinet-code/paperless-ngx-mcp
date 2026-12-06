@@ -1,5 +1,6 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import express from "express";
 import { createTokenAuth, type TokenVerdict } from "./httpAuth";
@@ -17,8 +18,10 @@ async function serve(verify: (token: string) => Promise<TokenVerdict>) {
     })
   );
   app.all("/mcp", (req, res) => {
-    const auth = (req as express.Request & { auth?: { token: string; clientId: string } }).auth;
-    res.json({ token: auth?.token, clientId: auth?.clientId });
+    const auth = (
+      req as express.Request & { auth?: { token: string; clientId: string; extra?: { tokenHash?: string } } }
+    ).auth;
+    res.json({ token: auth?.token, clientId: auth?.clientId, tokenHash: auth?.extra?.tokenHash });
   });
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -60,6 +63,14 @@ describe("createTokenAuth", () => {
       assert.equal(body.token, "good");
       assert.doesNotMatch(body.clientId, /good/, "clientId must not reveal the token");
     }
+  });
+
+  test("the full token hash rides along for binding approvals to the token", async () => {
+    const { server, call } = await serve(async () => "valid");
+    servers.push(server);
+    const body = (await (await call("Bearer good")).json()) as { clientId: string; tokenHash: string };
+    assert.equal(body.tokenHash, createHash("sha256").update("good").digest("hex"));
+    assert.ok(body.tokenHash.startsWith(body.clientId));
   });
 
   test("a token Paperless refuses is a 401", async () => {
