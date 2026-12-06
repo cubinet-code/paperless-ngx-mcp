@@ -13,6 +13,7 @@ import { registerSystemTools } from "./tools/system";
 import { registerTagTools } from "./tools/tags";
 import { registerMailTools } from "./tools/mail";
 import { registerWorkflowTools } from "./tools/workflows";
+import { DEFAULT_FILE_INPUT_POLICY, FileInputPolicy } from "./tools/utils/fileInput";
 import { version } from "../package.json";
 
 /**
@@ -23,9 +24,15 @@ import { version } from "../package.json";
  * own instance. The `PaperlessAPI` client holds no per-connection state and is
  * safe to share across them.
  */
+export interface CreateServerOptions {
+  /** Where tools may read a `file` argument from. Defaults to base64 only. */
+  fileInput?: FileInputPolicy;
+}
+
 export function createServer(
   api: PaperlessAPI,
-  publicUrl: string | undefined
+  publicUrl: string | undefined,
+  { fileInput = DEFAULT_FILE_INPUT_POLICY }: CreateServerOptions = {}
 ): McpServer {
   const server = new McpServer(
     { name: "paperless-ngx", version },
@@ -66,11 +73,17 @@ Quick tool-selection guide:
 | Check which Paperless version is running | get_system_status |
 | Know every tag, correspondent, document type, storage path and custom field before filing | get_filing_options (one call) |
       `,
+      // The tool and prompt lists never change at runtime. Saying so keeps
+      // 2026-era clients from holding a subscriptions/listen stream open.
+      capabilities: {
+        tools: { listChanged: false },
+        prompts: { listChanged: false },
+      },
     }
   );
 
-  registerDocumentTools(server, api);
-  registerDocumentVersionTools(server, api);
+  registerDocumentTools(server, api, fileInput);
+  registerDocumentVersionTools(server, api, fileInput);
   registerTagTools(server, api);
   registerCorrespondentTools(server, api);
   registerDocumentTypeTools(server, api);

@@ -33,6 +33,10 @@
         {
           "name": "PAPERLESS_PUBLIC_URL",
           "description": "Public URL used for browser links to documents. Defaults to PAPERLESS_URL."
+        },
+        {
+          "name": "PAPERLESS_FILE_ROOT",
+          "description": "Folder the server may upload files from by path. Unset: uploads accept only base64 file content."
         }
       ]
     }

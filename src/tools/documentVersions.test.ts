@@ -68,10 +68,11 @@ describe("upload_document_version", () => {
     registerDocumentVersionTools(server, api);
     const tool = tools.get("upload_document_version")!;
 
-    await assert.rejects(() => tool.callback({ id: 1, file: "not base64!", filename: "a.pdf" }), /valid base64/);
+    await assert.rejects(() => tool.callback({ id: 1, file: "not base64!", filename: "a.pdf" }), /base64/);
+    // No file root configured (the default): paths are refused outright.
     await assert.rejects(
       () => tool.callback({ id: 1, file: "/definitely/not/here.pdf", filename: "a.pdf" }),
-      /same machine/
+      /PAPERLESS_FILE_ROOT/
     );
     assert.equal(called, false);
   });

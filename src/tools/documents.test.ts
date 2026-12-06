@@ -169,7 +169,7 @@ describe("edit_documents_bulk — edit_pdf", () => {
 });
 
 describe("post_document — file input", () => {
-  test("unreadable absolute path surfaces guidance to pass base64 instead, without calling the API", async () => {
+  test("a path is refused without calling the API unless the operator set a file root", async () => {
     let postCalled = false;
     const api = createMockApi({
       postDocument: async () => {
@@ -177,38 +177,21 @@ describe("post_document — file input", () => {
         return "1";
       },
     });
-    const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
-
-    // Simulates a remotely-hosted server: the path exists in the caller's
-    // sandbox but not on the server's filesystem -> readFile throws ENOENT.
-    const missingPath = "/mnt/user-data/outputs/does-not-exist-on-server.pdf";
-
-    await assert.rejects(
-      tools.get("post_document")!.callback({
-        file: missingPath,
-        filename: "does-not-exist-on-server.pdf",
-      }),
-      (err: Error) => {
-        assert.match(
-          err.message,
-          /base64/i,
-          "error should steer the caller toward base64 content"
-        );
-        assert.match(
-          err.message,
-          /does-not-exist-on-server\.pdf/,
-          "error should echo the path that failed to read"
-        );
-        return true;
-      }
-    );
-
-    assert.equal(
-      postCalled,
-      false,
-      "must not attempt the upload when the file could not be read"
-    );
+    for (const policy of [undefined, { mode: "http" as const }]) {
+      const { server, tools } = createMockServer();
+      registerDocumentTools(server, api, policy);
+      await assert.rejects(
+        tools.get("post_document")!.callback({
+          file: "/mnt/user-data/outputs/invoice.pdf",
+          filename: "invoice.pdf",
+        }),
+        (err: Error) => {
+          assert.match(err.message, /base64/i, "error should steer the caller toward base64 content");
+          return true;
+        }
+      );
+    }
+    assert.equal(postCalled, false, "API must not be called when the path is refused");
   });
 
   test("file field description scopes the path option to same-machine deployments", () => {

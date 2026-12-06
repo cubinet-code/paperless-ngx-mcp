@@ -15,5 +15,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/build ./build
 USER node
-# stdio by default (docker run -i). For Streamable HTTP pass: --http --port 3000
+# stdio by default (docker run -i). For Streamable HTTP pass: --http --host 0.0.0.0 --port 3000
+# and leave PAPERLESS_API_KEY unset: each HTTP client sends its own Paperless token.
 ENTRYPOINT ["node", "build/index.js"]

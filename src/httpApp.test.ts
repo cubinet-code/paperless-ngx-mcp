@@ -1,313 +1,195 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
+import express from "express";
 import { PaperlessAPI } from "./api/PaperlessAPI";
-import { createHttpApp, HttpApp } from "./httpApp";
+import { createHttpApp, type HttpApp } from "./httpApp";
 
 const INIT_BODY = {
   jsonrpc: "2.0",
   id: 1,
   method: "initialize",
   params: {
-    protocolVersion: "2025-03-26",
+    protocolVersion: "2025-06-18",
     capabilities: {},
     clientInfo: { name: "test-client", version: "1" },
   },
 };
 
-interface Reply {
-  status: number;
-  sessionId: string | null;
-  body: string;
+const listen = (app: express.Express) =>
+  new Promise<Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+const close = (s: Server) => new Promise<void>((resolve) => s.close(() => resolve()));
+
+/** A stand-in Paperless that records the Authorization header of each call. */
+async function fakePaperless() {
+  const seen: string[] = [];
+  const app = express();
+  app.use((req, res) => {
+    seen.push(String(req.headers.authorization));
+    res.json({ count: 0, next: null, previous: null, results: [] });
+  });
+  const server = await listen(app);
+  const { port } = server.address() as { port: number };
+  return { server, seen, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-function makeRequester(baseUrl: string) {
-  return async function call(
-    body: unknown,
-    sessionId?: string,
-    method = "POST"
-  ): Promise<Reply> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    };
-    if (sessionId) headers["Mcp-Session-Id"] = sessionId;
-    const res = await fetch(`${baseUrl}/mcp`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return {
-      status: res.status,
-      sessionId: res.headers.get("mcp-session-id"),
-      body: await res.text(),
-    };
-  };
-}
-
-describe("createHttpApp — streamable HTTP sessions", () => {
+describe("createHttpApp — authenticated, stateless", () => {
+  let paperless: Awaited<ReturnType<typeof fakePaperless>>;
   let httpApp: HttpApp;
-  let listener: Server;
-  let call: ReturnType<typeof makeRequester>;
+  let server: Server;
+  let url: string;
+  const verified: string[] = [];
 
   before(async () => {
-    // No request reaches Paperless: initialize and session routing are handled
-    // entirely by the MCP transport, so an unreachable base URL is fine.
-    const api = new PaperlessAPI("http://127.0.0.1:1/api", "token");
+    paperless = await fakePaperless();
     httpApp = createHttpApp({
-      api,
-      publicUrl: "http://example.invalid",
-      sessionIdleTimeoutMs: 50,
-      // Long interval: the tests drive sweepIdleSessions() directly.
-      sweepIntervalMs: 60_000,
+      baseUrl: paperless.baseUrl,
+      publicUrl: undefined,
+      allowedHosts: ["127.0.0.1", "localhost"],
+      allowedOrigins: ["localhost"],
+      auth: {
+        verify: async (token) => {
+          verified.push(token);
+          return token.startsWith("good") ? "valid" : "invalid";
+        },
+      },
+      maxRequestBodyBytes: 64 * 1024,
     });
-    listener = await new Promise<Server>((resolve) => {
-      const s = httpApp.app.listen(0, () => resolve(s));
-    });
-    const { port } = listener.address() as { port: number };
-    call = makeRequester(`http://127.0.0.1:${port}`);
+    server = await listen(httpApp.app);
+    url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   });
 
   after(async () => {
     await httpApp.shutdown();
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await close(server);
+    await close(paperless.server);
   });
 
-  test("initialize issues a session id", async () => {
-    const res = await call(INIT_BODY);
-
-    assert.equal(res.status, 200);
-    assert.ok(res.sessionId, "must return an Mcp-Session-Id header");
-  });
-
-  test("two concurrent clients each get their own working session", async () => {
-    // Regression: a single shared McpServer made the second initialize fail with
-    // "Already connected to a transport" (HTTP 500).
-    const [a, b] = await Promise.all([call(INIT_BODY), call(INIT_BODY)]);
-
-    assert.equal(a.status, 200, `client A initialize failed: ${a.body}`);
-    assert.equal(b.status, 200, `client B initialize failed: ${b.body}`);
-    assert.ok(a.sessionId && b.sessionId);
-    assert.notEqual(a.sessionId, b.sessionId, "sessions must be distinct");
-
-    // Both sessions must still be independently usable.
-    const listA = await call(
-      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      a.sessionId!
-    );
-    const listB = await call(
-      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      b.sessionId!
-    );
-    assert.equal(listA.status, 200);
-    assert.equal(listB.status, 200);
-    assert.match(listA.body, /list_documents/);
-    assert.match(listB.body, /list_documents/);
-  });
-
-  test("a request with an unknown session id is rejected with 404", async () => {
-    const res = await call(
-      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      "00000000-0000-0000-0000-000000000000"
-    );
-
-    assert.equal(res.status, 404);
-    assert.match(res.body, /Session not found/);
-  });
-
-  test("a non-initialize request without a session id is rejected with 400", async () => {
-    const res = await call({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/list",
-      params: {},
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${url}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+        ...headers,
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
     });
 
-    assert.equal(res.status, 400);
-    assert.match(res.body, /No valid session ID provided/);
+  /** Reads a JSON-RPC result from a JSON or single-event SSE response. */
+  const rpc = async (res: Response) => {
+    const text = await res.text();
+    const json = text.startsWith("{") ? text : text.split("\n").find((l) => l.startsWith("data: "))!.slice(6);
+    return JSON.parse(json);
+  };
+
+  test("a request without a token is refused with 401, before its body is read", async () => {
+    const before = verified.length;
+    const res = await post("x".repeat(1024 * 1024));
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get("www-authenticate") ?? "", /^Bearer/);
+    assert.equal(verified.length, before);
   });
 
-  test("DELETE terminates the session and evicts it", async () => {
-    const init = await call(INIT_BODY);
-    const sessionId = init.sessionId!;
-    const before = httpApp.sessionCount();
-
-    const del = await call(undefined, sessionId, "DELETE");
-    assert.equal(del.status, 200);
-
-    assert.equal(
-      httpApp.sessionCount(),
-      before - 1,
-      "session must be removed from the map"
-    );
-
-    const after = await call(
-      { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} },
-      sessionId
-    );
-    assert.equal(after.status, 404, "terminated session must not be reusable");
+  test("a token Paperless refuses gets 401", async () => {
+    const res = await post(INIT_BODY, { Authorization: "Bearer bad" });
+    assert.equal(res.status, 401);
   });
 
-  test("GET without a session id is a 400, not a 404", async () => {
-    // Missing-but-required is a bad request; 404 is reserved for a session id
-    // that was supplied but is unknown or expired.
-    const res = await call(undefined, undefined, "GET");
-
-    assert.equal(res.status, 400);
-    assert.match(res.body, /Mcp-Session-Id required/);
+  test("a foreign Host header is refused (DNS rebinding)", async () => {
+    // fetch won't let us set Host, so go through node:http.
+    const { request } = await import("node:http");
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(`${url}/mcp`, { method: "POST", headers: { Host: "evil.example", Authorization: "Bearer good-1" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      });
+      req.on("error", reject);
+      req.end("{}");
+    });
+    assert.equal(status, 403);
   });
 
-  test("GET with an unknown session id is a 404", async () => {
-    const res = await call(
-      undefined,
-      "00000000-0000-0000-0000-000000000000",
-      "GET"
-    );
-
-    assert.equal(res.status, 404);
+  test("a foreign or null Origin is refused", async () => {
+    for (const origin of ["https://evil.example", "null"]) {
+      const res = await post(INIT_BODY, { Authorization: "Bearer good-1", Origin: origin });
+      assert.equal(res.status, 403, origin);
+    }
   });
 
-  test("idle sessions are swept, active ones survive", async () => {
-    const idle = await call(INIT_BODY);
-    const active = await call(INIT_BODY);
-    assert.ok(idle.sessionId && active.sessionId);
+  test("a valid token initializes and calls tools; Paperless sees that token", async () => {
+    const init = await post(INIT_BODY, { Authorization: "Bearer good-alice" });
+    assert.equal(init.status, 200);
+    const initBody = await rpc(init);
+    assert.equal(initBody.result.serverInfo.name, "paperless-ngx");
+    assert.deepEqual(initBody.result.capabilities.tools, { listChanged: false });
+    assert.equal(init.headers.get("mcp-session-id"), null, "stateless: no session");
 
-    // sessionIdleTimeoutMs is 50ms for this suite.
-    await new Promise((r) => setTimeout(r, 80));
-    // Touch only the active session so it stays past the cutoff.
-    await call(
-      { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} },
-      active.sessionId!
+    const call = await post(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_tags", arguments: { page_size: 1 } } },
+      { Authorization: "Token good-bob" }
     );
+    assert.equal(call.status, 200);
+    const callBody = await rpc(call);
+    assert.equal(callBody.result.isError, undefined, JSON.stringify(callBody));
+    assert.equal(paperless.seen.at(-1), "Token good-bob", "each request acts as its own caller");
+  });
 
-    const evicted = httpApp.sweepIdleSessions();
-    assert.ok(evicted >= 1, "the idle session should have been evicted");
-
-    const idleRes = await call(
-      { jsonrpc: "2.0", id: 5, method: "tools/list", params: {} },
-      idle.sessionId!
+  test("file paths are refused over HTTP", async () => {
+    const res = await post(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "post_document", arguments: { file: "/etc/hosts", filename: "hosts.pdf" } },
+      },
+      { Authorization: "Bearer good-alice" }
     );
-    assert.equal(idleRes.status, 404, "swept session must be gone");
+    const body = await rpc(res);
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /not accepted over HTTP/);
+  });
 
-    const activeRes = await call(
-      { jsonrpc: "2.0", id: 6, method: "tools/list", params: {} },
-      active.sessionId!
-    );
-    assert.equal(activeRes.status, 200, "recently used session must survive");
+  test("an oversized body is refused", async () => {
+    const res = await post({ ...INIT_BODY, padding: "x".repeat(128 * 1024) }, { Authorization: "Bearer good-alice" });
+    assert.equal(res.status, 413);
+  });
+
+  test("session operations and the removed SSE endpoints are not served", async () => {
+    const get = await fetch(`${url}/mcp`, { headers: { Authorization: "Bearer good-alice", Accept: "text/event-stream" } });
+    assert.equal(get.status, 405);
+    for (const path of ["/sse", "/messages"]) {
+      const res = await fetch(`${url}${path}`, { method: path === "/sse" ? "GET" : "POST" });
+      assert.equal(res.status, 404, path);
+    }
   });
 });
 
-describe("createHttpApp — session pressure", () => {
-  test("a client holding an open GET stream is never swept", async () => {
-    // Regression: lastSeenMs was stamped only at request entry, so a client
-    // holding the standard GET /mcp stream aged out while still connected —
-    // and the SDK client has no 404 recovery path.
-    const api = new PaperlessAPI("http://127.0.0.1:1/api", "token");
+describe("createHttpApp — insecure mode", () => {
+  test("serves without a token but still checks Host and Origin", async () => {
+    const paperless = await fakePaperless();
     const httpApp = createHttpApp({
-      api,
+      baseUrl: paperless.baseUrl,
       publicUrl: undefined,
-      sessionIdleTimeoutMs: 30,
-      sweepIntervalMs: 60_000,
+      allowedHosts: ["127.0.0.1"],
+      allowedOrigins: ["localhost"],
+      auth: { insecureApi: new PaperlessAPI(paperless.baseUrl, "server-token") },
     });
-    const listener = await new Promise<Server>((resolve) => {
-      const s = httpApp.app.listen(0, () => resolve(s));
-    });
-    const { port } = listener.address() as { port: number };
-    const call = makeRequester(`http://127.0.0.1:${port}`);
-
+    const server = await listen(httpApp.app);
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
     try {
-      const init = await call(INIT_BODY);
-      const sessionId = init.sessionId!;
-
-      // Open the streaming GET and hold it, without consuming it to completion.
-      const controller = new AbortController();
-      const streamRes = await fetch(`http://127.0.0.1:${port}/mcp`, {
-        method: "GET",
-        headers: {
-          Accept: "text/event-stream",
-          "Mcp-Session-Id": sessionId,
-        },
-        signal: controller.signal,
-      });
-      assert.equal(streamRes.status, 200);
-
-      await new Promise((r) => setTimeout(r, 60));
-      const evicted = httpApp.sweepIdleSessions();
-      assert.equal(evicted, 0, "a streaming session must not be evicted");
-
-      const still = await call(
-        { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} },
-        sessionId
-      );
-      assert.equal(still.status, 200, "connected client must stay usable");
-      controller.abort();
+      const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+      const ok = await fetch(url, { method: "POST", headers, body: JSON.stringify(INIT_BODY) });
+      assert.equal(ok.status, 200);
+      const evil = await fetch(url, { method: "POST", headers: { ...headers, Origin: "https://evil.example" }, body: JSON.stringify(INIT_BODY) });
+      assert.equal(evil.status, 403);
     } finally {
       await httpApp.shutdown();
-      await new Promise<void>((resolve) => listener.close(() => resolve()));
-    }
-  });
-
-  test("new sessions are refused with 503 once the cap is reached", async () => {
-    // Each session pins a full McpServer, so an uncapped, unauthenticated
-    // endpoint OOMs under a trivial initialize loop.
-    const api = new PaperlessAPI("http://127.0.0.1:1/api", "token");
-    const httpApp = createHttpApp({
-      api,
-      publicUrl: undefined,
-      maxSessions: 2,
-      sessionIdleTimeoutMs: 60_000,
-      sweepIntervalMs: 60_000,
-    });
-    const listener = await new Promise<Server>((resolve) => {
-      const s = httpApp.app.listen(0, () => resolve(s));
-    });
-    const { port } = listener.address() as { port: number };
-    const call = makeRequester(`http://127.0.0.1:${port}`);
-
-    try {
-      const a = await call(INIT_BODY);
-      const b = await call(INIT_BODY);
-      assert.equal(a.status, 200);
-      assert.equal(b.status, 200);
-      assert.equal(httpApp.sessionCount(), 2);
-
-      const refused = await call(INIT_BODY);
-      assert.equal(refused.status, 503);
-      assert.match(refused.body, /Too many active sessions/);
-      assert.equal(httpApp.sessionCount(), 2, "must not allocate past the cap");
-
-      // Freeing a slot lets a new client in again.
-      const del = await call(undefined, a.sessionId!, "DELETE");
-      assert.equal(del.status, 200);
-      const admitted = await call(INIT_BODY);
-      assert.equal(admitted.status, 200);
-    } finally {
-      await httpApp.shutdown();
-      await new Promise<void>((resolve) => listener.close(() => resolve()));
-    }
-  });
-
-  test("legacy SSE endpoints are no longer served", async () => {
-    // Removed with the SDK v2 move: SSE was deprecated in the 2025-03-26 spec
-    // and v2 dropped its transport. Pinned so it can't come back unnoticed.
-    const api = new PaperlessAPI("http://127.0.0.1:1/api", "token");
-    const httpApp = createHttpApp({ api, publicUrl: undefined });
-    const listener = await new Promise<Server>((resolve) => {
-      const s = httpApp.app.listen(0, () => resolve(s));
-    });
-    const { port } = listener.address() as { port: number };
-    try {
-      const sse = await fetch(`http://127.0.0.1:${port}/sse`, {
-        headers: { Accept: "text/event-stream" },
-      });
-      assert.equal(sse.status, 404);
-      const messages = await fetch(`http://127.0.0.1:${port}/messages`, {
-        method: "POST",
-      });
-      assert.equal(messages.status, 404);
-    } finally {
-      await httpApp.shutdown();
-      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      await close(server);
+      await close(paperless.server);
     }
   });
 });

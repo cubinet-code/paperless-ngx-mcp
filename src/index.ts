@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { statSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { PaperlessAPI } from "./api/PaperlessAPI";
 import { createHttpApp } from "./httpApp";
+import { paperlessTokenVerifier } from "./httpAuth";
 import { createServer } from "./server";
 
 const {
@@ -11,7 +14,12 @@ const {
     token,
     http: useHttp,
     port,
+    host,
+    allowedHosts,
+    allowedOrigins,
+    insecureNoAuth,
     publicUrl,
+    fileRoot,
     maxSessions,
     sessionIdleMinutes,
   },
@@ -21,69 +29,144 @@ const {
     token: { type: "string" },
     http: { type: "boolean", default: false },
     port: { type: "string" },
+    host: { type: "string" },
+    allowedHosts: { type: "string" },
+    allowedOrigins: { type: "string" },
+    insecureNoAuth: { type: "boolean", default: false },
     publicUrl: { type: "string", default: "" },
+    fileRoot: { type: "string" },
+    // Accepted so existing command lines keep parsing; HTTP mode no longer has sessions.
     maxSessions: { type: "string" },
     sessionIdleMinutes: { type: "string" },
   },
   allowPositionals: true,
 });
 
+/** Largest stdio message: a 100 MiB file as base64 plus the JSON around it. */
+const STDIO_MAX_MESSAGE_BYTES = 160 * 1024 * 1024;
+const LOOPBACK_NAMES = ["localhost", "127.0.0.1", "[::1]"];
+const LOOPBACK_BINDS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+const fail = (...lines: string[]): never => {
+  for (const line of lines) console.error(line);
+  process.exit(1);
+};
+
+const list = (value: string | undefined) =>
+  (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
 const resolvedBaseUrl = baseUrl || process.env.PAPERLESS_URL;
 const resolvedToken = token || process.env.PAPERLESS_API_KEY;
 const resolvedPublicUrl =
   publicUrl || process.env.PAPERLESS_PUBLIC_URL || resolvedBaseUrl;
 const resolvedPort = port ? parseInt(port, 10) : 3000;
+const resolvedHost = host || process.env.PAPERLESS_MCP_HOST || "127.0.0.1";
+const resolvedFileRoot = fileRoot || process.env.PAPERLESS_FILE_ROOT || undefined;
 
-const positiveNumber = (value: string | undefined): number | undefined => {
-  if (value === undefined) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-};
-
-const resolvedMaxSessions = positiveNumber(
-  maxSessions || process.env.PAPERLESS_MAX_SESSIONS
-);
-const resolvedIdleMinutes = positiveNumber(
-  sessionIdleMinutes || process.env.PAPERLESS_SESSION_IDLE_MINUTES
-);
-
-if (!resolvedBaseUrl || !resolvedToken) {
-  console.error(
-    "Usage: paperless-ngx-mcp --baseUrl <url> --token <token> [--http] [--port <port>] [--publicUrl <url>]"
+if (!resolvedBaseUrl) {
+  fail(
+    "Usage: paperless-ngx-mcp --baseUrl <url> [--http] [--port <port>] [--host <address>] [--fileRoot <dir>]",
+    "Set PAPERLESS_URL, and for stdio mode PAPERLESS_API_KEY, in the environment."
   );
-  console.error(
-    "Or set PAPERLESS_URL and PAPERLESS_API_KEY environment variables."
-  );
-  process.exit(1);
 }
 
-async function main() {
-  const api = new PaperlessAPI(resolvedBaseUrl!, resolvedToken!);
+if (maxSessions || sessionIdleMinutes || process.env.PAPERLESS_MAX_SESSIONS || process.env.PAPERLESS_SESSION_IDLE_MINUTES) {
+  console.error(
+    "Note: --maxSessions / --sessionIdleMinutes (PAPERLESS_MAX_SESSIONS / PAPERLESS_SESSION_IDLE_MINUTES) are ignored: HTTP mode is stateless and keeps no sessions."
+  );
+}
 
-  if (useHttp) {
-    const { app, shutdown } = createHttpApp({
-      api,
-      publicUrl: resolvedPublicUrl,
-      maxSessions: resolvedMaxSessions,
-      sessionIdleTimeoutMs: resolvedIdleMinutes
-        ? resolvedIdleMinutes * 60 * 1000
-        : undefined,
-    });
-    for (const signal of ["SIGTERM", "SIGINT"] as const) {
-      process.on(signal, () => {
-        void shutdown().finally(() => process.exit(0));
-      });
-    }
-    app.listen(resolvedPort, () => {
-      console.log(
-        `MCP Streamable HTTP Server listening on port ${resolvedPort}`
-      );
-    });
-  } else {
-    // serveStdio negotiates the protocol era per connection, so 2025-era and
-    // 2026-07-28 clients are both served from the same factory.
-    serveStdio(() => createServer(api, resolvedPublicUrl));
+function checkedFileRoot(dir: string): string {
+  const resolved = path.resolve(dir);
+  let isDir = false;
+  try {
+    isDir = statSync(resolved).isDirectory();
+  } catch {
+    // reported below
   }
+  if (!isDir) {
+    fail(`PAPERLESS_FILE_ROOT / --fileRoot '${dir}' is not a folder this server can read.`);
+  }
+  return resolved;
 }
 
-main().catch((e) => console.error(e.message));
+function startHttp() {
+  const loopbackBind = LOOPBACK_BINDS.has(resolvedHost);
+  const extraHosts = list(allowedHosts || process.env.PAPERLESS_MCP_ALLOWED_HOSTS);
+  const extraOrigins = list(allowedOrigins || process.env.PAPERLESS_MCP_ALLOWED_ORIGINS);
+  let auth: Parameters<typeof createHttpApp>[0]["auth"];
+  if (insecureNoAuth) {
+    if (!loopbackBind) {
+      fail(
+        `--insecureNoAuth only works with a loopback address (127.0.0.1, ::1, localhost), not '${resolvedHost}'.`,
+        "Without authentication, anyone who can reach the port would act with your Paperless token."
+      );
+    }
+    if (extraHosts.length || extraOrigins.length) {
+      fail(
+        "--insecureNoAuth cannot be combined with --allowedHosts / --allowedOrigins (PAPERLESS_MCP_ALLOWED_HOSTS / _ORIGINS).",
+        "A proxy such as tailscale serve would let every device it serves act with your Paperless token. Use per-client tokens instead."
+      );
+    }
+    if (!resolvedToken) fail("--insecureNoAuth needs a server-wide token: set PAPERLESS_API_KEY.");
+    console.error("WARNING: HTTP mode without authentication (--insecureNoAuth). Every local process can use your Paperless token through this port.");
+    auth = { insecureApi: new PaperlessAPI(resolvedBaseUrl!, resolvedToken!) };
+  } else {
+    if (resolvedToken) {
+      fail(
+        "In HTTP mode each client sends its own Paperless token (Authorization: Bearer <token>), so a server-wide token is not used.",
+        "Unset PAPERLESS_API_KEY / --token. For a loopback-only setup without authentication, pass --insecureNoAuth instead."
+      );
+    }
+    auth = { verify: paperlessTokenVerifier(resolvedBaseUrl!) };
+  }
+  if (resolvedFileRoot) {
+    console.error("Note: PAPERLESS_FILE_ROOT / --fileRoot is ignored in HTTP mode: clients must send files as base64.");
+  }
+
+  const hosts = [...LOOPBACK_NAMES, ...extraHosts];
+  const origins = [...LOOPBACK_NAMES, ...extraOrigins];
+  if (!loopbackBind && hosts.length === LOOPBACK_NAMES.length) {
+    console.error(
+      `Note: listening on ${resolvedHost}, but only loopback Host headers are accepted. Add the name clients use with --allowedHosts (e.g. paperless-mcp.example.ts.net).`
+    );
+  }
+
+  const { app, shutdown } = createHttpApp({
+    baseUrl: resolvedBaseUrl!,
+    publicUrl: resolvedPublicUrl,
+    allowedHosts: hosts,
+    allowedOrigins: origins,
+    auth,
+  });
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.on(signal, () => {
+      void shutdown().finally(() => process.exit(0));
+    });
+  }
+  const server = app.listen(resolvedPort, resolvedHost, () => {
+    console.error(`MCP Streamable HTTP server listening on http://${resolvedHost}:${resolvedPort}/mcp`);
+  });
+  server.on("error", (err) => fail(`Could not listen on ${resolvedHost}:${resolvedPort}: ${err.message}`));
+}
+
+function startStdio() {
+  if (!resolvedToken) fail("Set PAPERLESS_API_KEY (or --token) to your Paperless API token.");
+  const api = new PaperlessAPI(resolvedBaseUrl!, resolvedToken!);
+  const fileInput = resolvedFileRoot
+    ? { mode: "local" as const, fileRoot: checkedFileRoot(resolvedFileRoot) }
+    : { mode: "local" as const };
+  // serveStdio negotiates the protocol era per connection, so 2025-era and
+  // 2026-07-28 clients are both served from the same factory.
+  serveStdio(() => createServer(api, resolvedPublicUrl, { fileInput }), {
+    transport: new StdioServerTransport(process.stdin, process.stdout, {
+      maxBufferSize: STDIO_MAX_MESSAGE_BYTES,
+    }),
+  });
+}
+
+if (useHttp) startHttp();
+else startStdio();

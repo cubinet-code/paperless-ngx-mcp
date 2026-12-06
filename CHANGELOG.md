@@ -7,6 +7,14 @@ All notable changes to this project are documented here. Format follows [Keep a 
 ### Changed (BREAKING)
 
 - **The legacy SSE transport is gone.** `GET /sse` and `POST /messages` are no longer served in `--http` mode. SSE was deprecated in the 2025-03-26 MCP specification and the MCP SDK v2 no longer ships it. Point clients at Streamable HTTP on `POST /mcp`; every current MCP client supports it.
+- **HTTP mode authenticates every client with its own Paperless token.** Clients send `Authorization: Bearer <token>` (or `Token <token>`); the server checks it against Paperless and makes every call with that client's token, so each client sees exactly what its Paperless user may see. A missing or rejected token gets 401. A server-wide token (`PAPERLESS_API_KEY` / `--token`) is refused at startup in HTTP mode; `--insecureNoAuth` restores the old behaviour, on a loopback address only and without `--allowedHosts` / `--allowedOrigins`.
+- **HTTP mode listens on 127.0.0.1 by default** and checks the `Host` and `Origin` headers. To serve other machines pass `--host 0.0.0.0` (or set `PAPERLESS_MCP_HOST`) and list the names clients use with `--allowedHosts` / `PAPERLESS_MCP_ALLOWED_HOSTS`. Browser origins need `--allowedOrigins` / `PAPERLESS_MCP_ALLOWED_ORIGINS`. The README has a recipe for serving over Tailscale.
+- **HTTP mode is stateless.** There are no sessions any more: `GET` and `DELETE` on `/mcp` answer 405, `--maxSessions` and `--sessionIdleMinutes` are ignored, and request bodies are limited to 4 MiB.
+- **File paths need an allowed folder.** `post_document` and `upload_document_version` read a server-local path only inside `PAPERLESS_FILE_ROOT` (or `--fileRoot`; in Claude Desktop the extension's new "File folder" setting). Without it, and always in HTTP mode, they accept only base64 file content. Paths must be absolute, must be regular files of at most 100 MiB, and symbolic links that leave the folder are refused.
+
+### Security
+
+- Hardened HTTP mode and file input. Upgrading is recommended for everyone who runs the server with `--http`.
 
 ### Added
 

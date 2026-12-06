@@ -3,31 +3,102 @@ import path from "node:path";
 
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/** Largest file a tool reads from disk. */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Where a tool's `file` argument may come from.
+ * - `http`: the client is remote, so only base64 content is accepted: a remote
+ *   client must never name files on the server.
+ * - `local` (stdio): base64, or an absolute path inside `fileRoot`. Without a
+ *   `fileRoot`, paths are refused.
+ */
+export type FileInputPolicy = { mode: "http" } | { mode: "local"; fileRoot?: string };
+
+/** The safest policy, used when a caller doesn't say otherwise. */
+export const DEFAULT_FILE_INPUT_POLICY: FileInputPolicy = { mode: "local" };
+
+const FILE_ROOT_SETTING =
+  "PAPERLESS_FILE_ROOT (or --fileRoot; in Claude Desktop the extension's \"File folder\" setting)";
+
 function isLikelyBase64(value: string): boolean {
   return value.length > 0 && value.length % 4 === 0 && BASE64_REGEX.test(value);
 }
 
 export const FILE_INPUT_DESCRIPTION =
-  "Base64-encoded file content (the universal method — works for any deployment, since the bytes travel over the wire). Alternatively, an absolute file path (e.g. /tmp/invoice.pdf) that the server reads from its OWN filesystem — this only works when the server runs on the same machine as the file (local/stdio deployments). For a remote server, the path option will fail; use base64 instead.";
+  "The file as base64-encoded content (works everywhere). Alternatively, only when this server runs locally over stdio and its operator has set " +
+  FILE_ROOT_SETTING +
+  ": an absolute path to a file inside that folder, which the server reads from its own disk. Paths are refused over HTTP and when no folder is set.";
 
-/** Resolves a tool's `file` argument — base64 content or a server-local absolute path — to bytes. */
-export async function readFileInput(file: string): Promise<Buffer> {
-  if (path.isAbsolute(file)) {
-    try {
-      return await fs.readFile(file);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Could not read '${file}' from the server's filesystem (${reason}). ` +
-          "The absolute-path option only works when this MCP server runs on the same machine as the file. " +
-          "If the server is remote, pass the file as base64-encoded content instead."
-      );
-    }
+/** true when `target` lies strictly inside `root` (compared by path segment). */
+function isInside(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** Resolves a tool's `file` argument (base64 content or an allowed path) to bytes. */
+export async function readFileInput(
+  file: string,
+  policy: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY
+): Promise<Buffer> {
+  // Base64 first: JPEG content starts with "/9j/", which is also an absolute path.
+  if (isLikelyBase64(file)) return Buffer.from(file, "base64");
+  if (!path.isAbsolute(file)) {
+    throw new Error("Invalid input: provide the file as base64-encoded content.");
   }
-  if (!isLikelyBase64(file)) {
+  if (policy.mode === "http") {
     throw new Error(
-      "Invalid input: provide a valid base64 string or an absolute file path."
+      "File paths are not accepted over HTTP: a remote client can't name files on the server. Send the file as base64-encoded content."
     );
   }
-  return Buffer.from(file, "base64");
+  if (!policy.fileRoot) {
+    throw new Error(
+      `Reading files from disk is turned off. Send the file as base64-encoded content, or have the operator set ${FILE_ROOT_SETTING} to a folder the server may read from.`
+    );
+  }
+  return readConfinedFile(file, policy.fileRoot);
+}
+
+async function readConfinedFile(file: string, fileRoot: string): Promise<Buffer> {
+  const outside = () =>
+    new Error(
+      `'${file}' is outside the allowed folder set by ${FILE_ROOT_SETTING}. Move the file there or send it as base64-encoded content.`
+    );
+  // Lexical check first, so a path outside the folder is refused without
+  // touching the disk (no hint whether it exists).
+  if (!isInside(path.resolve(fileRoot), path.resolve(file))) throw outside();
+
+  let realRoot: string;
+  let realFile: string;
+  try {
+    realRoot = await fs.realpath(fileRoot);
+    realFile = await fs.realpath(file);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`Could not read '${file}' (${reason}).`);
+  }
+  // Symlinks are resolved, so a link inside the folder can't point out of it.
+  if (!isInside(realRoot, realFile)) throw outside();
+
+  // Open once with O_NOFOLLOW (the final component can't be swapped for a
+  // link after the check) and O_NONBLOCK (a FIFO can't hang the open), then
+  // check and read through the same handle.
+  const handle = await fs
+    .open(realFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    .catch((err: unknown) => {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`Could not read '${file}' (${reason}).`);
+    });
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error(`'${file}' is not a regular file.`);
+    if (stat.size > MAX_FILE_BYTES) {
+      throw new Error(
+        `'${file}' is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MiB, the most this server reads from disk.`
+      );
+    }
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
 }

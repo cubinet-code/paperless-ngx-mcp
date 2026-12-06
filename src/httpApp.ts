@@ -1,231 +1,92 @@
-import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import { isInitializeRequest, McpServer } from "@modelcontextprotocol/server";
+import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/express";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import express from "express";
-import { randomUUID } from "node:crypto";
 import { PaperlessAPI } from "./api/PaperlessAPI";
+import { createTokenAuth, type TokenVerdict } from "./httpAuth";
 import { createServer } from "./server";
 
-const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-const DEFAULT_SWEEP_INTERVAL_MS = 60 * 1000;
 /**
- * Each session pins a full McpServer — roughly 3.5 MB once every tool schema is
- * registered — and the HTTP port is unauthenticated. Without a ceiling, a loop
- * of `initialize` posts exhausts the heap in seconds. Deliberately conservative;
- * raise it with --maxSessions if you genuinely serve more concurrent clients.
+ * Largest request body accepted. Over HTTP a file can only travel as base64
+ * inside the JSON body, so this also caps uploads (about 3 MB of file).
  */
-const DEFAULT_MAX_SESSIONS = 50;
+export const DEFAULT_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
-interface Session {
-  transport: NodeStreamableHTTPServerTransport;
-  server: McpServer;
-  lastSeenMs: number;
-  /**
-   * Requests currently being served for this session, including held-open
-   * `GET /mcp` streams. A session is never idle while this is above zero.
-   */
-  inFlight: number;
-}
+/** `subscriptions/listen` streams allowed open at once (none are needed). */
+const MAX_SUBSCRIPTIONS = 8;
+
+export type HttpAuthMode =
+  /** Each request carries its own Paperless token; it is checked with `verify`. */
+  | { verify: (token: string) => Promise<TokenVerdict> }
+  /** No authentication: every request acts through this client. Loopback only. */
+  | { insecureApi: PaperlessAPI };
 
 export interface HttpAppOptions {
-  api: PaperlessAPI;
+  /** Paperless base URL; per-request clients are built against it. */
+  baseUrl: string;
   publicUrl: string | undefined;
-  /** Evict sessions untouched for this long. Defaults to 30 minutes. */
-  sessionIdleTimeoutMs?: number;
-  /** How often to look for idle sessions. Defaults to 60 seconds. */
-  sweepIntervalMs?: number;
-  /** Reject new sessions past this many live ones. Defaults to 50. */
-  maxSessions?: number;
+  /** Hostnames accepted in the Host header (DNS-rebinding protection). */
+  allowedHosts: string[];
+  /** Hostnames accepted in an Origin header; requests without one pass. */
+  allowedOrigins: string[];
+  auth: HttpAuthMode;
+  maxRequestBodyBytes?: number;
 }
 
 export interface HttpApp {
   app: express.Express;
-  /** Number of live sessions. Exposed for tests. */
-  sessionCount: () => number;
-  /** Evict sessions idle past the timeout. Called on a timer; exposed for tests. */
-  sweepIdleSessions: () => number;
-  /** Stop the sweeper and tear down every session. */
   shutdown: () => Promise<void>;
 }
 
-const jsonRpcError = (
-  res: express.Response,
-  status: number,
-  code: number,
-  message: string
-) => {
-  res.status(status).json({
-    jsonrpc: "2.0",
-    error: { code, message },
-    id: null,
-  });
-};
-
+/**
+ * The HTTP face of the server: stateless Streamable HTTP on `/mcp`. Every
+ * request is checked in this order before any body is read: Host, Origin,
+ * then the caller's Paperless token. Each request gets its own MCP server and
+ * Paperless client, so no state is shared between callers.
+ */
 export function createHttpApp({
-  api,
+  baseUrl,
   publicUrl,
-  sessionIdleTimeoutMs = DEFAULT_SESSION_IDLE_TIMEOUT_MS,
-  sweepIntervalMs = DEFAULT_SWEEP_INTERVAL_MS,
-  maxSessions = DEFAULT_MAX_SESSIONS,
+  allowedHosts,
+  allowedOrigins,
+  auth,
+  maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
 }: HttpAppOptions): HttpApp {
-  const app = express();
-  app.use(express.json({ limit: "1mb" }));
-
-  const sessions = new Map<string, Session>();
-  const totalSessionCount = () => sessions.size;
-
-  const dropSession = (sessionId: string) => {
-    const session = sessions.get(sessionId);
-    if (!session) return;
-    // Delete first: closing the server re-enters this via transport.onclose.
-    sessions.delete(sessionId);
-    void session.server.close().catch(() => {});
-  };
-
-  /**
-   * Marks the session busy for the duration of `handle`, so a long call or a
-   * held-open stream cannot be swept out from under a connected client.
-   */
-  const serveSession = async (session: Session, handle: () => Promise<void>) => {
-    session.inFlight += 1;
-    session.lastSeenMs = Date.now();
-    try {
-      await handle();
-    } finally {
-      session.inFlight -= 1;
-      session.lastSeenMs = Date.now();
+  const handler = createMcpHandler(
+    (ctx) => {
+      let api: PaperlessAPI;
+      if ("insecureApi" in auth) {
+        api = auth.insecureApi;
+      } else {
+        if (!ctx.authInfo) throw new Error("request reached the MCP handler without authentication");
+        api = new PaperlessAPI(baseUrl, ctx.authInfo.token);
+      }
+      return createServer(api, publicUrl, { fileInput: { mode: "http" } });
+    },
+    {
+      maxRequestBodySize: maxRequestBodyBytes,
+      maxSubscriptions: MAX_SUBSCRIPTIONS,
+      onerror: (error) => console.error("MCP HTTP error:", error.message),
     }
-  };
-
-  const sweepIdleSessions = () => {
-    const cutoff = Date.now() - sessionIdleTimeoutMs;
-    let evicted = 0;
-    for (const [sessionId, session] of sessions) {
-      if (session.inFlight > 0) continue;
-      if (session.lastSeenMs > cutoff) continue;
-      evicted += 1;
-      // Closing the transport fires onclose, which calls dropSession.
-      void session.transport.close().catch(() => {});
-      dropSession(sessionId);
-    }
-    return evicted;
-  };
-
-  const sweeper = setInterval(sweepIdleSessions, sweepIntervalMs);
-  // Never let the sweeper hold the process open.
-  sweeper.unref?.();
-
-  app.post("/mcp", async (req, res) => {
-    try {
-      const sessionId = req.headers["mcp-session-id"] as string | undefined;
-
-      if (sessionId) {
-        const session = sessions.get(sessionId);
-        if (!session) {
-          jsonRpcError(res, 404, -32001, "Session not found");
-          return;
-        }
-        await serveSession(session, () =>
-          session.transport.handleRequest(req, res, req.body)
-        );
-        return;
-      }
-
-      if (!isInitializeRequest(req.body)) {
-        jsonRpcError(
-          res,
-          400,
-          -32000,
-          "Bad Request: No valid session ID provided"
-        );
-        return;
-      }
-
-      // Reclaim what we can before refusing work.
-      if (totalSessionCount() >= maxSessions) sweepIdleSessions();
-      if (totalSessionCount() >= maxSessions) {
-        jsonRpcError(
-          res,
-          503,
-          -32000,
-          `Too many active sessions (${maxSessions}). Terminate an existing session with DELETE /mcp and retry.`
-        );
-        return;
-      }
-
-      // A fresh server per session: one McpServer cannot serve two transports.
-      const server = createServer(api, publicUrl);
-      const transport = new NodeStreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomUUID(),
-        onsessioninitialized: (newSessionId: string) => {
-          sessions.set(newSessionId, {
-            transport,
-            server,
-            lastSeenMs: Date.now(),
-            inFlight: 0,
-          });
-        },
-      });
-
-      transport.onclose = () => {
-        if (transport.sessionId) dropSession(transport.sessionId);
-      };
-
-      await server.connect(transport);
-      try {
-        await transport.handleRequest(req, res, req.body);
-      } finally {
-        // If the transport rejected the request before assigning a session id,
-        // nothing retains this server — close it rather than leaving it to GC.
-        if (!transport.sessionId) await server.close().catch(() => {});
-      }
-    } catch (error) {
-      console.error("Error handling MCP request:", error);
-      if (!res.headersSent) {
-        jsonRpcError(res, 500, -32603, "Internal server error");
-      }
-    }
+  );
+  const node = toNodeHandler(handler, {
+    maxRequestBodySize: maxRequestBodyBytes,
+    onerror: (error) => console.error("MCP HTTP adapter error:", error.message),
   });
 
-  const handleSessionRequest = async (
-    req: express.Request,
-    res: express.Response
-  ) => {
-    const sessionId = req.headers["mcp-session-id"] as string | undefined;
-    if (!sessionId) {
-      jsonRpcError(res, 400, -32000, "Bad Request: Mcp-Session-Id required");
-      return;
-    }
-    const session = sessions.get(sessionId);
-    if (!session) {
-      jsonRpcError(res, 404, -32001, "Session not found");
-      return;
-    }
-    try {
-      await serveSession(session, () =>
-        session.transport.handleRequest(req, res)
-      );
-    } catch (error) {
-      console.error("Error handling MCP session request:", error);
-      if (!res.headersSent) {
-        jsonRpcError(res, 500, -32603, "Internal server error");
-      }
-    }
-  };
-
-  app.route("/mcp").get(handleSessionRequest).delete(handleSessionRequest);
-
-  const shutdown = async () => {
-    clearInterval(sweeper);
-    for (const [sessionId, session] of sessions) {
-      await session.transport.close().catch(() => {});
-      dropSession(sessionId);
-    }
-  };
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(hostHeaderValidation(allowedHosts));
+  app.use(originValidation(allowedOrigins));
+  const guards: express.RequestHandler[] =
+    "verify" in auth ? [createTokenAuth({ verify: auth.verify })] : [];
+  // No body parser: toNodeHandler reads the body itself, after the guards.
+  app.all("/mcp", ...guards, (req, res) => {
+    void node(req, res);
+  });
 
   return {
     app,
-    sessionCount: totalSessionCount,
-    sweepIdleSessions,
-    shutdown,
+    shutdown: () => handler.close(),
   };
 }

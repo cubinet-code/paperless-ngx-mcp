@@ -107,7 +107,8 @@ export class PaperlessAPI {
       const status = error.response?.status;
       const parts = [describeErrorBody(error.response?.data) || error.message];
       if (status) parts.push(`(HTTP ${status})`);
-      return new Error(parts.join(" "));
+      // `status` lets callers tell a refusal (401/403) from an outage.
+      return Object.assign(new Error(parts.join(" ")), { status });
     }
     return error instanceof Error ? error : new Error(String(error));
   }

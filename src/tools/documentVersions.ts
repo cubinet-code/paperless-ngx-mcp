@@ -2,12 +2,21 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { Annotations } from "./utils/annotations";
-import { FILE_INPUT_DESCRIPTION, readFileInput } from "./utils/fileInput";
+import {
+  DEFAULT_FILE_INPUT_POLICY,
+  FILE_INPUT_DESCRIPTION,
+  FileInputPolicy,
+  readFileInput,
+} from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { deletedResponse, requireConfirm } from "./utils/responses";
 import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
 
-export function registerDocumentVersionTools(server: McpServer, api: PaperlessAPI) {
+export function registerDocumentVersionTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY
+) {
   server.registerTool(
     "upload_document_version",
     {
@@ -23,7 +32,7 @@ export function registerDocumentVersionTools(server: McpServer, api: PaperlessAP
       annotations: Annotations.CREATE,
     },
     withErrorHandling(async (args) => {
-      const document = await readFileInput(args.file);
+      const document = await readFileInput(args.file, fileInput);
       const response = await api.uploadDocumentVersion(
         args.id,
         document,

@@ -93,13 +93,12 @@ A multi-arch image (amd64, arm64) is published to `ghcr.io/cubinet-code/paperles
 }
 ```
 
-Or as a long-running [Streamable HTTP](#http-streamable-http-transport) server. It has no authentication, so keep it off untrusted networks:
+Or as a long-running [Streamable HTTP](#http-streamable-http-transport) server. Each client then sends its own Paperless token, so the container needs none. Inside a container the server must listen on `0.0.0.0`; the `-p 127.0.0.1:…` mapping keeps the port on the host's loopback:
 
 ```bash
 docker run -d -p 127.0.0.1:3000:3000 \
   -e PAPERLESS_URL=https://your-paperless-instance \
-  -e PAPERLESS_API_KEY=your-api-token \
-  ghcr.io/cubinet-code/paperless-ngx-mcp --http --port 3000
+  ghcr.io/cubinet-code/paperless-ngx-mcp --http --port 3000 --host 0.0.0.0
 ```
 
 ### Get your Paperless-NGX API token
@@ -113,10 +112,18 @@ docker run -d -p 127.0.0.1:3000:3000 \
 | Variable | Required | Purpose |
 |---|---|---|
 | `PAPERLESS_URL` | yes | Base URL the MCP server uses to talk to Paperless-NGX. |
-| `PAPERLESS_API_KEY` | yes | API token (see above). |
+| `PAPERLESS_API_KEY` | stdio only | API token (see above). Not used in HTTP mode, where each client sends its own. |
 | `PAPERLESS_PUBLIC_URL` | no | Public URL the assistant uses when constructing browser links to documents. Falls back to `PAPERLESS_URL`. |
+| `PAPERLESS_FILE_ROOT` | no | stdio only: a folder the server may read uploads from by path (see [Uploading files](#uploading-files)). Without it, files must be sent as base64. |
+| `PAPERLESS_MCP_HOST` | no | HTTP only: address to listen on. Default `127.0.0.1`. |
+| `PAPERLESS_MCP_ALLOWED_HOSTS` | no | HTTP only: extra host names clients may use (comma-separated), e.g. your `*.ts.net` name. Loopback names are always allowed. |
+| `PAPERLESS_MCP_ALLOWED_ORIGINS` | no | HTTP only: extra browser origins (host names) allowed to call the server. Requests without an `Origin` header, which is what MCP clients send, are not affected. |
 
-CLI flags (`--baseUrl`, `--token`, `--publicUrl`, `--http`, `--port`, plus the HTTP [session limits](#session-limits)) take precedence over environment variables.
+CLI flags (`--baseUrl`, `--publicUrl`, `--fileRoot`, `--http`, `--port`, `--host`, `--allowedHosts`, `--allowedOrigins`) take precedence over environment variables. `--token` still works but shows up in process listings; prefer `PAPERLESS_API_KEY`.
+
+#### Uploading files
+
+`post_document` and `upload_document_version` take the file as base64. In stdio mode they can also read a file from disk by absolute path, but only inside the folder set with `PAPERLESS_FILE_ROOT` (in Claude Desktop: the extension's **File folder** setting). Paths outside it, symlinks that lead out of it, and anything that isn't a regular file are refused; files are limited to 100 MiB. In HTTP mode paths are always refused: a remote client must not name files on the server.
 
 ### Example Usage
 
@@ -279,7 +286,7 @@ Upload a new document.
 
 Parameters: `file`, `filename`, plus optional `title`, `created`, `correspondent`, `document_type`, `storage_path`, `tags`, `archive_serial_number`, `custom_fields`, `poll`, `poll_timeout_seconds`.
 
-`file` accepts **base64-encoded contents** (the universal method — works for any deployment, since the bytes travel over the wire) or an **absolute file path** that the server reads from its own filesystem. The path option only works when the MCP server runs on the same machine as the file (local/stdio deployments); for a remote server, use base64.
+`file` accepts **base64-encoded contents** (the universal method — works for any deployment, since the bytes travel over the wire) or an **absolute file path** that the server reads from its own filesystem. Paths work only in stdio mode and only inside the folder set by `PAPERLESS_FILE_ROOT` (see [Uploading files](#uploading-files)); over HTTP, use base64.
 
 Upload is asynchronous. By default the tool returns a task UUID (track it with `list_tasks`). Set `poll: true` to wait for the consumer to finish and get the result in one call — the new `document_id` on success, or the consumer error on failure. `poll_timeout_seconds` (default 30, max 300) caps the wait; raise it for large scans where OCR is slow.
 
@@ -308,38 +315,49 @@ The default mode. The server communicates over stdio — that's what every MCP c
 If you do want to run it directly (e.g. for debugging):
 
 ```bash
-# via env vars (recommended)
 PAPERLESS_URL=http://localhost:8000 PAPERLESS_API_KEY=xxx npx -y paperless-ngx-mcp
-
-# or via CLI flags
-npx -y paperless-ngx-mcp --baseUrl http://localhost:8000 --token xxx
 ```
 
 ### HTTP (Streamable HTTP transport)
 
-Use the `--http` flag to expose the server over HTTP. `--port` defaults to `3000`.
+Use `--http` to serve MCP over HTTP at `POST /mcp`. `--port` defaults to `3000`.
 
 ```bash
-npx -y paperless-ngx-mcp --baseUrl http://localhost:8000 --token xxx --http --port 3000
+PAPERLESS_URL=https://paperless.example.com npx -y paperless-ngx-mcp --http --port 3000
 ```
 
-- The MCP API is available at `POST /mcp` on the chosen port, backed by the MCP SDK's [`NodeStreamableHTTPServerTransport`](https://github.com/modelcontextprotocol/typescript-sdk) in **stateful** mode.
-- The first request (an `initialize` call) creates a session and returns an `Mcp-Session-Id` header; subsequent requests must send that header back to reuse the same session. Transports are kept in an in-memory `Map`, so this only works for single-instance deployments.
-- `GET /mcp` streams server-initiated messages for a session; `DELETE /mcp` terminates it and evicts it from the map. Both require a valid `Mcp-Session-Id` header.
+- **Every request is authenticated with the caller's own Paperless token:** `Authorization: Bearer <paperless-token>` (Paperless's `Token <…>` scheme works too). The server checks it with Paperless and then acts as that user, so Paperless permissions apply per client. Without a valid token the answer is `401`. Use a dedicated Paperless user with only the permissions your agents need.
+- **No server-wide token.** Setting `PAPERLESS_API_KEY` or `--token` together with `--http` stops the server at startup. For a quick local test without authentication, `--insecureNoAuth` uses `PAPERLESS_API_KEY` for every request; it only works on a loopback address, refuses `--allowedHosts` / `--allowedOrigins`, and must never sit behind a proxy such as `tailscale serve`.
+- **Private by default.** The server listens on `127.0.0.1` (`--host` changes it) and only accepts loopback `Host` headers, which blocks DNS-rebinding attacks from web pages. Add the names your clients use with `--allowedHosts`. Requests carrying a foreign browser `Origin` are refused.
+- **Stateless.** Each request is served on its own; there are no sessions, so `GET` and `DELETE /mcp` answer `405`. Request bodies are limited to 4 MiB, which also limits base64 uploads over HTTP to about 3 MB.
 - The legacy SSE transport (`GET /sse` + `POST /messages`) was removed in 3.3.0. Clients must use Streamable HTTP at `/mcp`.
 
-#### Session limits
+#### Remote access over Tailscale
 
-Every session holds its own MCP server instance (~3.5 MB), and the HTTP port has **no authentication** — so sessions are bounded:
+Keep the server on loopback and let [`tailscale serve`](https://tailscale.com/kb/1312/serve) put HTTPS in front of it, reachable only from your tailnet:
 
-| Flag | Environment variable | Default | Purpose |
-|---|---|---|---|
-| `--maxSessions` | `PAPERLESS_MAX_SESSIONS` | `50` | Concurrent sessions allowed. Past this, `initialize` is refused with HTTP 503. |
-| `--sessionIdleMinutes` | `PAPERLESS_SESSION_IDLE_MINUTES` | `30` | Evict a session after this long with no activity. |
+```bash
+PAPERLESS_URL=https://paperless.example.com \
+  npx -y paperless-ngx-mcp --http --port 3000 --allowedHosts mcp-host.your-tailnet.ts.net
+tailscale serve --bg 3000
+```
 
-A client that is actively connected — including one holding a `GET /mcp` stream open — is never evicted, no matter how long it stays idle. Only genuinely abandoned sessions are reclaimed.
+Then point each client at `https://mcp-host.your-tailnet.ts.net/mcp` with its own token, for example Claude Code:
 
-Because sessions live in memory, `--http` only works for **single-instance** deployments. Do not expose the port to an untrusted network: there is no auth, and it binds all interfaces.
+```bash
+claude mcp add --transport http paperless https://mcp-host.your-tailnet.ts.net/mcp \
+  --header "Authorization: Bearer $PAPERLESS_TOKEN"
+```
+
+or Codex (`~/.codex/config.toml`), which reads the token from an environment variable:
+
+```toml
+[mcp_servers.paperless]
+url = "https://mcp-host.your-tailnet.ts.net/mcp"
+bearer_token_env_var = "PAPERLESS_TOKEN"
+```
+
+Whether `tailscale serve` passes on the `*.ts.net` host name or `127.0.0.1`, both are accepted by the command above.
 
 ## Error Handling
 

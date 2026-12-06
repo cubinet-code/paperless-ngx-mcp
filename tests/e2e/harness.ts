@@ -13,6 +13,7 @@ import { registerSystemTools } from "../../src/tools/system";
 import { registerTagTools } from "../../src/tools/tags";
 import { registerMailTools } from "../../src/tools/mail";
 import { registerWorkflowTools } from "../../src/tools/workflows";
+import type { FileInputPolicy } from "../../src/tools/utils/fileInput";
 
 interface RegisteredTool {
   name: string;
@@ -25,7 +26,11 @@ export interface E2EHarness {
   api: PaperlessAPI;
 }
 
-export function createHarness(baseUrl: string, token: string): E2EHarness {
+export function createHarness(
+  baseUrl: string,
+  token: string,
+  fileInput?: FileInputPolicy
+): E2EHarness {
   const api = new PaperlessAPI(baseUrl, token);
   const tools = new Map<string, RegisteredTool>();
 
@@ -45,8 +50,8 @@ export function createHarness(baseUrl: string, token: string): E2EHarness {
     },
   };
 
-  registerDocumentTools(server, api);
-  registerDocumentVersionTools(server, api);
+  registerDocumentTools(server, api, fileInput);
+  registerDocumentVersionTools(server, api, fileInput);
   registerTagTools(server, api);
   registerCorrespondentTools(server, api);
   registerDocumentTypeTools(server, api);

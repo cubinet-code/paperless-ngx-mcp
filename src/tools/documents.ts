@@ -7,7 +7,12 @@ import { Annotations } from "./utils/annotations";
 import { CUSTOM_FIELD_QUERY_DESCRIPTION, CUSTOM_FIELD_VALUE_DESCRIPTION } from "./utils/descriptions";
 import { BULK_SELECTION_FILTER_KEYS } from "./utils/bulkFilters";
 import { arrayNotEmpty } from "./utils/empty";
-import { FILE_INPUT_DESCRIPTION, readFileInput } from "./utils/fileInput";
+import {
+  DEFAULT_FILE_INPUT_POLICY,
+  FILE_INPUT_DESCRIPTION,
+  FileInputPolicy,
+  readFileInput,
+} from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { validateCustomFields } from "./utils/monetary";
 import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
@@ -57,7 +62,11 @@ const documentFieldsParam = z
 const withId = (fields?: readonly string[]) =>
   fields ? ["id", ...fields.filter((f) => f !== "id")] : undefined;
 
-export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
+export function registerDocumentTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY
+) {
   server.registerTool(
     "edit_documents_bulk",
     {
@@ -330,7 +339,7 @@ export function registerDocumentTools(server: McpServer, api: PaperlessAPI) {
     },
     withErrorHandling(async (args) => {
       const { file, filename, poll, poll_timeout_seconds, ...metadata } = args;
-      const document = await readFileInput(file);
+      const document = await readFileInput(file, fileInput);
 
       const cleanedMetadata = Object.fromEntries(
         Object.entries(metadata).filter(([, v]) => v !== undefined)

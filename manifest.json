@@ -25,7 +25,8 @@
       "args": ["${__dirname}/build/index.js"],
       "env": {
         "PAPERLESS_URL": "${user_config.paperless_url}",
-        "PAPERLESS_API_KEY": "${user_config.paperless_api_key}"
+        "PAPERLESS_API_KEY": "${user_config.paperless_api_key}",
+        "PAPERLESS_FILE_ROOT": "${user_config.file_root}"
       }
     }
   },
@@ -42,6 +43,13 @@
       "description": "In Paperless-ngx: your username (top right) → My Profile → generate token.",
       "sensitive": true,
       "required": true
+    },
+    "file_root": {
+      "type": "directory",
+      "title": "File folder",
+      "description": "Optional. A folder Claude may upload files from by path. Leave empty to allow uploads only as file content.",
+      "required": false,
+      "default": ""
     }
   },
   "compatibility": {
