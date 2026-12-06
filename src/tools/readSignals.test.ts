@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerDocumentTools } from "./documents";
 import { registerSystemTools } from "./system";
-import { createMockApi, createMockServer } from "./test-helpers";
+import { createMockApi, createMockServer, confirmOnly } from "./test-helpers";
 
 // Binary reads stop when the client cancels the request; the SDK hands the
 // request's signal to the tool as ctx.mcpReq.signal.
@@ -27,7 +27,9 @@ describe("binary read tools pass the request's abort signal", () => {
           seen.preview = options.signal;
           return { data: Buffer.from("x") };
         },
-      })
+      }),
+      undefined,
+      confirmOnly
     );
     for (const [tool, key] of [
       ["download_document", "download"],

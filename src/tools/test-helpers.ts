@@ -1,5 +1,6 @@
 import { CallToolResult } from "@modelcontextprotocol/server";
 import { PaperlessAPI } from "../api/PaperlessAPI";
+import { createApprovalGate, type ApprovalGate } from "../approval";
 
 /**
  * Captures tool registrations from server.registerTool() calls.
@@ -76,3 +77,6 @@ export function getResourceContent(result: CallToolResult): unknown {
   const item = result.content.find((c) => c.type === "resource");
   return item && "resource" in item ? item.resource : null;
 }
+
+/** The gate with approval prompts off: critical actions run with `confirm: true`. */
+export const confirmOnly: ApprovalGate = createApprovalGate("off");

@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerDocumentTools } from "./documents";
 import { registerSystemTools } from "./system";
-import { createMockApi, createMockServer, getResourceContent } from "./test-helpers";
+import { createMockApi, createMockServer, getResourceContent, confirmOnly } from "./test-helpers";
 
 // The MCP spec types an embedded resource's `uri` as a URI, so a bare file
 // name is invalid and strict clients drop the whole tool result.
@@ -27,7 +27,9 @@ describe("binary tool results carry absolute resource URIs", () => {
           data: Buffer.from("%PDF-1.7"),
           headers: { "content-disposition": 'attachment; filename="Bericht 2026/../x?.pdf"' },
         }),
-      })
+      }),
+      undefined,
+      confirmOnly
     );
     const res = resource(await tools.get("download_document")!.callback({ id: 42 }));
     assertAbsolute(res.uri);
@@ -40,7 +42,9 @@ describe("binary tool results carry absolute resource URIs", () => {
     const { server, tools } = createMockServer();
     registerDocumentTools(
       server,
-      createMockApi({ downloadDocument: async () => ({ data: Buffer.from("x"), headers: {} }) })
+      createMockApi({ downloadDocument: async () => ({ data: Buffer.from("x"), headers: {} }) }),
+      undefined,
+      confirmOnly
     );
     const res = resource(await tools.get("download_document")!.callback({ id: 7 }));
     assert.equal(res.uri, "paperless://files/documents/7/document-7");
@@ -53,7 +57,9 @@ describe("binary tool results carry absolute resource URIs", () => {
       createMockApi({
         getThumbnail: async () => ({ data: Buffer.from([1]) }),
         requestRaw: async () => ({ data: Buffer.from([2]) }),
-      })
+      }),
+      undefined,
+      confirmOnly
     );
     const thumb = resource(await tools.get("get_document_thumbnail")!.callback({ id: 42 }));
     assert.equal(thumb.uri, "paperless://files/documents/42/thumbnail.webp");

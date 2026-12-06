@@ -9,7 +9,7 @@ import { registerDocumentTools } from "./documents";
 import { registerMailTools } from "./mail";
 import { registerShareLinkTools } from "./shareLinks";
 import { registerWorkflowTools } from "./workflows";
-import { createMockApi, createMockServer } from "./test-helpers";
+import { createMockApi, createMockServer, confirmOnly } from "./test-helpers";
 
 const NOT_APPROVED = "Not approved — nothing was changed.";
 const DECLINED: CallToolResult = { content: [{ type: "text", text: NOT_APPROVED }] };
@@ -583,10 +583,10 @@ describe("mode off", () => {
   test("the confirm field says it is not a human check", () => {
     const { server, tools } = createMockServer();
     const api = createMockApi({});
-    registerDocumentTools(server, api);
-    registerShareLinkTools(server, api);
-    registerWorkflowTools(server, api);
-    registerMailTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
+    registerShareLinkTools(server, api, confirmOnly);
+    registerWorkflowTools(server, api, confirmOnly);
+    registerMailTools(server, api, confirmOnly);
     for (const name of [
       "email_document",
       "update_document",

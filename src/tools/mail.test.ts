@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { registerMailTools } from "./mail";
 import type { ApprovalGate } from "../approval";
-import { createMockApi, createMockServer } from "./test-helpers";
+import { createMockApi, createMockServer, confirmOnly } from "./test-helpers";
 
 describe("mail tools", () => {
   test("update_mail_account sends only the supplied fields", async () => {
@@ -16,7 +16,7 @@ describe("mail tools", () => {
         sent = JSON.parse(init.body!);
         return {};
       },
-    }));
+    }), confirmOnly);
 
     // With the default (prompts off) gate, approval means confirm: true; it isn't sent.
     await tools.get("update_mail_account")!.callback({ id: 3, imap_port: 143, password: "new-secret", confirm: true });
@@ -27,7 +27,7 @@ describe("mail tools", () => {
   for (const name of ["delete_mail_account", "delete_mail_rule"]) {
     test(`${name} requires confirm`, async () => {
       const { server, tools } = createMockServer();
-      registerMailTools(server, createMockApi({}));
+      registerMailTools(server, createMockApi({}), confirmOnly);
       await assert.rejects(() => tools.get(name)!.callback({ id: 1, confirm: false }), /Confirmation required/);
     });
   }
@@ -37,7 +37,7 @@ describe("mail tools", () => {
     // (OBFUSCATED_PASSWORD_MASK) and treats any all-asterisk value as "keep the
     // stored password".
     const { server, tools } = createMockServer();
-    registerMailTools(server, createMockApi({}));
+    registerMailTools(server, createMockApi({}), confirmOnly);
     const passwordDoc = String(
       ((tools.get("create_mail_account")!.schema as z.ZodRawShape).password as z.ZodTypeAny).description
     );

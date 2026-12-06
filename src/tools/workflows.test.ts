@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { registerWorkflowTools } from "./workflows";
-import { createMockApi, createMockServer, getTextContent } from "./test-helpers";
+import { createMockApi, createMockServer, getTextContent, confirmOnly } from "./test-helpers";
 
 const MASK = "**********";
 
@@ -26,7 +26,7 @@ function setup(responses: Record<string, unknown>) {
     },
   });
   const { server, tools } = createMockServer();
-  registerWorkflowTools(server, api);
+  registerWorkflowTools(server, api, confirmOnly);
   return { calls, tools };
 }
 
@@ -159,7 +159,7 @@ describe("masked passwords sent back keep the stored ones", () => {
 describe("trigger filter descriptions say which trigger types use them", () => {
   test("consumption-only, added/updated-only and all-type filters are labelled", () => {
     const { server, tools } = createMockServer();
-    registerWorkflowTools(server, createMockApi({}));
+    registerWorkflowTools(server, createMockApi({}), confirmOnly);
     const shape = tools.get("create_workflow_trigger")!.schema as Record<string, { description?: string }>;
     const doc = (field: string) => String(shape[field].description);
 

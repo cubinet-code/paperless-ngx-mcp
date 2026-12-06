@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
-import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
+import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
 import {
   approvalConfirmField,
@@ -277,7 +277,7 @@ const mayBeOutbound = (action: OutboundActionShape) =>
 export function registerWorkflowTools(
   server: McpServer,
   api: PaperlessAPI,
-  approval: ApprovalGate = createApprovalGate("off")
+  approval: ApprovalGate
 ) {
   server.registerTool(
     "list_workflow_actions",

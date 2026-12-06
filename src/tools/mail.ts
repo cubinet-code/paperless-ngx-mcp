@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
-import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
+import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
 import { approvalConfirmField, quoteDestination } from "./utils/approvalSummary";
 import { isLocalOrPrivateHost } from "./utils/hostAddress";
@@ -98,7 +98,7 @@ function refuseUnencryptedPublicHost(security: number | undefined, host: string 
 export function registerMailTools(
   server: McpServer,
   api: PaperlessAPI,
-  approval: ApprovalGate = createApprovalGate("off")
+  approval: ApprovalGate
 ) {
   server.registerTool(
     "list_mail_accounts",

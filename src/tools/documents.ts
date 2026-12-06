@@ -3,7 +3,7 @@ import { z } from "zod";
 import { convertDocsWithNames, enhanceDocumentsArray } from "../api/documentEnhancer";
 import { PaperlessAPI } from "../api/PaperlessAPI";
 import { BulkEditParameters, Document } from "../api/types";
-import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
+import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { BULK_SELECTION_FIELDS, ORGANIZE_BULK_FIELDS, ORGANIZE_BULK_METHODS, profileRefusal, type Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import {
@@ -112,7 +112,7 @@ export function registerDocumentTools(
   server: McpServer,
   api: PaperlessAPI,
   fileInput: FileInputPolicy = DEFAULT_FILE_INPUT_POLICY,
-  approval: ApprovalGate = createApprovalGate("off"),
+  approval: ApprovalGate,
   profile: Profile = "full"
 ) {
   server.registerTool(

@@ -4,13 +4,13 @@ import axios from "axios";
 import { z } from "zod";
 import { registerDocumentTools } from "../../src/tools/documents";
 import { BULK_SELECTION_FILTER_KEYS } from "../../src/tools/utils/bulkFilters";
-import { createMockApi, createMockServer } from "../../src/tools/test-helpers";
+import { createMockApi, createMockServer, confirmOnly } from "../../src/tools/test-helpers";
 
 const BASE_URL = process.env.PAPERLESS_E2E_URL ?? "http://localhost:8001";
 
 function getOurBulkEditMethodEnum(): string[] {
   const { server, tools } = createMockServer();
-  registerDocumentTools(server, createMockApi({}));
+  registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
   const shape = tools.get("edit_documents_bulk")!.schema as z.ZodRawShape;
   const methodSchema = shape.method as z.ZodEnum<Record<string, string>>;
   return Object.values(methodSchema.enum);

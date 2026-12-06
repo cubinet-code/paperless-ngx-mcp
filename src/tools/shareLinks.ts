@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
-import { createApprovalGate, quoteUntrusted, type ApprovalGate } from "../approval";
+import { quoteUntrusted, type ApprovalGate } from "../approval";
 import { Annotations } from "./utils/annotations";
 import { approvalConfirmField, describeDocumentIds } from "./utils/approvalSummary";
 import { withErrorHandling } from "./utils/middlewares";
@@ -12,7 +12,7 @@ import { paginationFields } from "./utils/schemas";
 export function registerShareLinkTools(
   server: McpServer,
   api: PaperlessAPI,
-  approval: ApprovalGate = createApprovalGate("off")
+  approval: ApprovalGate
 ) {
   server.registerTool(
     "list_share_links",

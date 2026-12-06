@@ -6,6 +6,7 @@ import {
   createMockServer,
   createMockApi,
   getTextContent,
+  confirmOnly,
 } from "./test-helpers";
 
 function getZodSchemaShape(toolSchema: unknown): z.ZodObject<z.ZodRawShape> {
@@ -48,7 +49,7 @@ describe("edit_documents_bulk — modify_custom_fields", () => {
   test("translates [{field, value}] array to upstream {id: value} dict and forwards remove_custom_fields", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await tools.get("edit_documents_bulk")!.callback({
       documents: [1, 2],
@@ -82,7 +83,7 @@ describe("edit_documents_bulk — modify_custom_fields", () => {
 describe("edit_documents_bulk — set_permissions", () => {
   test("schema accepts top-level set_permissions/owner/merge (not nested permissions)", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const schema = getZodSchemaShape(tools.get("edit_documents_bulk")!.schema);
 
     const parsed = schema.parse({
@@ -106,7 +107,7 @@ describe("edit_documents_bulk — set_permissions", () => {
   test("body emits set_permissions, owner, and merge as siblings at parameters root", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await tools.get("edit_documents_bulk")!.callback({
       documents: [1, 2],
@@ -138,7 +139,7 @@ describe("edit_documents_bulk — set_permissions", () => {
 describe("edit_documents_bulk — edit_pdf", () => {
   test("schema's method enum includes edit_pdf", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const schema = getZodSchemaShape(tools.get("edit_documents_bulk")!.schema);
 
     const parsed = schema.parse({
@@ -152,7 +153,7 @@ describe("edit_documents_bulk — edit_pdf", () => {
   test("body accepts edit_pdf method and forwards operations + flags", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await tools.get("edit_documents_bulk")!.callback({
       documents: [42],
@@ -181,7 +182,7 @@ describe("post_document — file input", () => {
     });
     for (const policy of [undefined, { mode: "http" as const }]) {
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api, policy);
+      registerDocumentTools(server, api, policy, confirmOnly);
       await assert.rejects(
         tools.get("post_document")!.callback({
           file: "/mnt/user-data/outputs/invoice.pdf",
@@ -199,7 +200,7 @@ describe("post_document — file input", () => {
   test("file field description scopes the path option to same-machine deployments", () => {
     const api = createMockApi();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const shape = tools.get("post_document")!.schema as Record<
       string,
@@ -245,7 +246,7 @@ describe("post_document — poll", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("post_document")!.callback({
       file: base64,
@@ -281,7 +282,7 @@ describe("post_document — poll", () => {
       }),
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("post_document")!.callback({
       file: base64,
@@ -304,7 +305,7 @@ describe("post_document — poll", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("post_document")!.callback({
       file: base64,
@@ -321,7 +322,7 @@ describe("edit_documents_bulk — selection by filter", () => {
   test("all + filters is sent as a select-all selection, not as method parameters", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await tools.get("edit_documents_bulk")!.callback({
       all: true,
@@ -340,7 +341,7 @@ describe("edit_documents_bulk — selection by filter", () => {
   test("previews the selection first and reports how many documents matched", async () => {
     const { calls, previews, api } = bulkEditCapture(7);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("edit_documents_bulk")!.callback({
       all: true,
@@ -359,7 +360,7 @@ describe("edit_documents_bulk — selection by filter", () => {
   test("does not call bulk_edit when the filters match nothing", async () => {
     const { calls, api } = bulkEditCapture(0);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("edit_documents_bulk")!.callback({
       all: true,
@@ -376,7 +377,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`refuses filter key '${key}', which Paperless would ignore and so select every document`, async () => {
       const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
 
       await assert.rejects(
         () =>
@@ -396,7 +397,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`refuses a filter whose value is ${label}, which Paperless would ignore and so select every document`, async () => {
       const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
 
       await assert.rejects(
         () =>
@@ -437,7 +438,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`refuses ${key}=${JSON.stringify(value)}, which Paperless would ignore and so select every document`, async () => {
       const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
       await assert.rejects(
         () => tools.get("edit_documents_bulk")!.callback({ all: true, filters: { [key]: value }, method: "add_tag", tag: 1 }),
         (err: Error) => {
@@ -457,7 +458,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`accepts ${key}=${JSON.stringify(value)} and sends it as the string "${String(value)}" to both the preview and the bulk call`, async () => {
       const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
       await tools.get("edit_documents_bulk")!.callback({ all: true, filters: { [key]: value }, method: "add_tag", tag: 1 });
       assert.equal(calls.length, 1);
       assert.deepEqual((calls[0].selectAll as { filters: unknown }).filters, { [key]: String(value) });
@@ -470,7 +471,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`refuses is_in_inbox=${JSON.stringify(value)}, which Paperless would ignore`, async () => {
       const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
       await assert.rejects(
         () => tools.get("edit_documents_bulk")!.callback({ all: true, filters: { is_in_inbox: value }, method: "add_tag", tag: 1 }),
         /Filter 'is_in_inbox' is not true or false/
@@ -488,7 +489,7 @@ describe("edit_documents_bulk — selection by filter", () => {
     test(`refuses ${label} without calling the API`, async () => {
       const { calls, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
-      registerDocumentTools(server, api);
+      registerDocumentTools(server, api, undefined, confirmOnly);
 
       await assert.rejects(() => tools.get("edit_documents_bulk")!.callback({ ...args }), message);
       assert.equal(calls.length, 0);
@@ -499,7 +500,7 @@ describe("edit_documents_bulk — selection by filter", () => {
 describe("edit_documents_bulk — remove_password", () => {
   test("schema's method enum includes remove_password", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const schema = getZodSchemaShape(tools.get("edit_documents_bulk")!.schema);
 
     const parsed = schema.parse({ documents: [7], method: "remove_password", password: "x" });
@@ -509,7 +510,7 @@ describe("edit_documents_bulk — remove_password", () => {
   test("forwards password and the output flags as parameters", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const tool = tools.get("edit_documents_bulk")!;
     // Parse like the MCP SDK does, so keys missing from the schema are stripped.
@@ -531,7 +532,7 @@ describe("edit_documents_bulk — remove_password", () => {
     // encrypted) or the password is wrong — only a real unlock queues a task.
     const { api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("edit_documents_bulk")!.callback({
       documents: [7],
@@ -549,7 +550,7 @@ describe("edit_documents_bulk — remove_password", () => {
   test("reprocess forwards remote_ocr", async () => {
     const { calls, api } = bulkEditCapture();
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const tool = tools.get("edit_documents_bulk")!;
     await tool.callback(
@@ -574,7 +575,7 @@ describe("list_documents — 3.2 filters", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     const tool = tools.get("list_documents")!;
 
     // Parse like the MCP SDK does, so keys missing from the schema are stripped.
@@ -592,7 +593,7 @@ describe("list_documents — 3.2 filters", () => {
 
   test("custom_field_query is documented as a JSON expression", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const shape = tools.get("list_documents")!.schema as z.ZodRawShape;
 
     assert.match(String(shape.custom_field_query.description), /JSON expression/);
@@ -638,7 +639,7 @@ describe("update_document — safe tag edits", () => {
   test("add_tags / remove_tags change only those tags and report the diff", async () => {
     const { api, patched } = tagApi([1, 2, 3]);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("update_document")!.callback({ id: 5, add_tags: [4], remove_tags: [2] });
     const body = getTextContent(result) as { tags: Array<{ id: number }>; tag_changes: unknown };
@@ -651,7 +652,7 @@ describe("update_document — safe tag edits", () => {
   test("replacing `tags` wholesale also reports what was removed", async () => {
     const { api } = tagApi([1, 2, 3]);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("update_document")!.callback({ id: 5, tags: [3] });
 
@@ -661,7 +662,7 @@ describe("update_document — safe tag edits", () => {
   test("tags together with add_tags/remove_tags is refused before any call", async () => {
     const { api, patched, reads } = tagApi([1]);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await assert.rejects(
       () => tools.get("update_document")!.callback({ id: 5, tags: [1], add_tags: [2] }),
@@ -673,7 +674,7 @@ describe("update_document — safe tag edits", () => {
   test("an update without tag changes doesn't read the document first", async () => {
     const { api, reads } = tagApi([1]);
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("update_document")!.callback({ id: 5, title: "new" });
 
@@ -683,7 +684,7 @@ describe("update_document — safe tag edits", () => {
 
   test("add_tags and remove_tags are part of the tool schema", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const parsed = getZodSchemaShape(tools.get("update_document")!.schema).parse({ id: 5, add_tags: [4], remove_tags: [2] });
 
     assert.deepEqual(parsed, { id: 5, add_tags: [4], remove_tags: [2] });
@@ -700,7 +701,7 @@ describe("list_documents / get_document — ids and fields", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     const tool = tools.get("list_documents")!;
 
     await tool.callback(getZodSchemaShape(tool.schema).parse({ ids: [3, 5], fields: ["title", "tags"] }));
@@ -723,7 +724,7 @@ describe("list_documents / get_document — ids and fields", () => {
       getTags: async () => ({ count: 1, next: null, previous: null, results: [{ id: 1, name: "Inbox" }] }),
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     const tool = tools.get("list_documents")!;
 
     const result = await tool.callback(getZodSchemaShape(tool.schema).parse({ fields: ["title", "tags"] }));
@@ -741,7 +742,7 @@ describe("list_documents / get_document — ids and fields", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     const tool = tools.get("get_document")!;
 
     const result = await tool.callback(getZodSchemaShape(tool.schema).parse({ id: 3, fields: ["title"] }));
@@ -762,7 +763,7 @@ describe("get_document_content — partial reads", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     return { tool: tools.get("get_document_content")!, seen };
   }
 
@@ -800,7 +801,7 @@ describe("search_documents — modes and empty results", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
     return { tool: tools.get("search_documents")!, calls };
   }
 
@@ -829,7 +830,7 @@ describe("search_documents — modes and empty results", () => {
 
   test("the list_documents search argument explains what it matches", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const shape = tools.get("list_documents")!.schema as z.ZodRawShape;
 
     assert.match(String(shape.search.description), /substring/i);
@@ -840,7 +841,7 @@ describe("search_documents — modes and empty results", () => {
 describe("update_document — title vs file name", () => {
   test("the title description warns that file names are sanitised", () => {
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, createMockApi({}));
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
     const shape = tools.get("update_document")!.schema as z.ZodRawShape;
 
     assert.match(String(shape.title.description), /archived_file_name/);
@@ -869,7 +870,7 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
   test("waits for the queued task and reports its outcome", async () => {
     const { api, polled } = queuedApi("success", { operation: "set_correspondent", document_count: 2 });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = await tools.get("edit_documents_bulk")!.callback({
       documents: [1, 2],
@@ -884,7 +885,7 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
   test("a failed task is an error, not a silent OK", async () => {
     const { api } = queuedApi("failure", "Document 2 is locked");
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await assert.rejects(
       () =>
@@ -908,7 +909,7 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     const result = getTextContent(
       await tools.get("edit_documents_bulk")!.callback({
@@ -935,7 +936,7 @@ describe("edit_documents_bulk — queued bulk tasks (Paperless 3.5+)", () => {
       },
     });
     const { server, tools } = createMockServer();
-    registerDocumentTools(server, api);
+    registerDocumentTools(server, api, undefined, confirmOnly);
 
     await tools.get("edit_documents_bulk")!.callback(
       getZodSchemaShape(tools.get("edit_documents_bulk")!.schema).parse({
