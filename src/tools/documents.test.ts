@@ -332,7 +332,8 @@ describe("edit_documents_bulk — selection by filter", () => {
     });
 
     assert.deepEqual(calls[0].documents, []);
-    assert.deepEqual(calls[0].selectAll, { filters: { correspondent__id: 12 }, excluded_documents: [3] });
+    // Every value goes out as a string, like the preview's query string.
+    assert.deepEqual(calls[0].selectAll, { filters: { correspondent__id: "12" }, excluded_documents: [3] });
     assert.deepEqual(calls[0].parameters, { correspondent: 34 });
   });
 
@@ -450,14 +451,31 @@ describe("edit_documents_bulk — selection by filter", () => {
 
   for (const [key, value] of [
     ["tags__id__all", "3,4"], ["tags__id__in", 3], ["tags__id__none", "12"], ["id__in", "1,2,30"], ["custom_fields__id__in", "7"],
-    ["is_tagged", true], ["is_in_inbox", "false"], ["has_custom_fields", "1"], ["correspondent__isnull", "True"], ["correspondent__id", 12],
+    ["is_tagged", true], ["is_in_inbox", "false"], ["is_in_inbox", true], ["has_custom_fields", "1"], ["correspondent__isnull", "True"], ["correspondent__id", 12],
+    ["title__icontains", false], ["archive_serial_number", 0],
   ] as const) {
-    test(`accepts ${key}=${JSON.stringify(value)}`, async () => {
-      const { calls, api } = bulkEditCapture();
+    test(`accepts ${key}=${JSON.stringify(value)} and sends it as the string "${String(value)}" to both the preview and the bulk call`, async () => {
+      const { calls, previews, api } = bulkEditCapture();
       const { server, tools } = createMockServer();
       registerDocumentTools(server, api);
       await tools.get("edit_documents_bulk")!.callback({ all: true, filters: { [key]: value }, method: "add_tag", tag: 1 });
       assert.equal(calls.length, 1);
+      assert.deepEqual((calls[0].selectAll as { filters: unknown }).filters, { [key]: String(value) });
+      assert.equal(new URLSearchParams(previews[0].replace(/^\?/, "")).get(key), String(value));
+    });
+  }
+
+  // is_in_inbox accepts exactly "true" and "false" (probed on 3.5.1); "1" and "True" would be ignored.
+  for (const value of ["1", "0", "True", "FALSE", "yes", 1]) {
+    test(`refuses is_in_inbox=${JSON.stringify(value)}, which Paperless would ignore`, async () => {
+      const { calls, previews, api } = bulkEditCapture();
+      const { server, tools } = createMockServer();
+      registerDocumentTools(server, api);
+      await assert.rejects(
+        () => tools.get("edit_documents_bulk")!.callback({ all: true, filters: { is_in_inbox: value }, method: "add_tag", tag: 1 }),
+        /Filter 'is_in_inbox' is not true or false/
+      );
+      assert.equal(calls.length + previews.length, 0);
     });
   }
 

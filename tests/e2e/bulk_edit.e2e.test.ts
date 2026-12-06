@@ -144,6 +144,20 @@ describe("edit_documents_bulk (e2e) — payload shapes accepted by current Paper
       () => harness.callTool("edit_documents_bulk", { all: true, filters: { is_tagged: "maybe" }, method: "add_tag", tag: 1 }),
       /Filter 'is_tagged' is not true or false/
     );
+    // is_in_inbox takes exactly "true" and "false"; Paperless ignores "1" and "True", which selects everything.
+    await assert.rejects(
+      () => harness.callTool("edit_documents_bulk", { all: true, filters: { is_in_inbox: "1" }, method: "add_tag", tag: 1 }),
+      /Filter 'is_in_inbox' is not true or false/
+    );
+    // A JSON true is sent as "true", exactly what the preview used, so the selection is the same documents
+    // (combined with an id that matches nothing, so the call changes nothing).
+    const noInbox = await harness.callTool<{ matched_documents: number }>("edit_documents_bulk", {
+      all: true,
+      filters: { is_in_inbox: true, id__in: "999999" },
+      method: "add_tag",
+      tag: 1,
+    });
+    assert.equal(noInbox.matched_documents, 0);
     const tagged = await axios.get<{ tags: number[] }>(`${BASE_URL}/api/documents/${id}/`, {
       headers: { Authorization: `Token ${token}` },
       timeout: 10_000,

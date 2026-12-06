@@ -120,11 +120,12 @@ export const BULK_SELECTION_FILTER_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * Paperless parses these filter values and silently drops one it can't parse, which selects every
- * document (probed on 3.5.1: `tags__id__all=3,` and `is_tagged=maybe` match everything). Other
+ * document (probed on 3.5.1: `tags__id__all=3,` and `is_tagged=maybe` match everything). The
+ * values are checked as strings, because the tool sends every filter value as one (see documents.ts). Other
  * keys (numbers, dates) answer HTTP 400 to a bad value, so they need no check here.
  */
 const ID_LIST_KEY = /(^|__)id__(in|all|none)$/;
-const BOOLEAN_KEY = /(__isnull$|^(is_in_inbox|is_tagged|has_custom_fields|has_duplicates)$)/;
+const BOOLEAN_KEY = /(__isnull$|^(is_tagged|has_custom_fields|has_duplicates)$)/;
 
 /** The problem with a select-all filter value Paperless would ignore, or undefined when it is fine. */
 export function ignoredFilterProblem(key: string, value: unknown): string | undefined {
@@ -132,7 +133,9 @@ export function ignoredFilterProblem(key: string, value: unknown): string | unde
   if (ID_LIST_KEY.test(key) && !/^[1-9]\d*(,[1-9]\d*)*$/.test(text)) {
     return `Filter '${key}' is not a list of ids; Paperless would ignore it and change every document.`;
   }
-  if (BOOLEAN_KEY.test(key) && !/^(true|false|1|0)$/i.test(text)) {
+  // Probed on 3.5.1: is_in_inbox accepts exactly "true" and "false"; the other boolean filters also take 1, 0 and any case.
+  const booleanValue = key === "is_in_inbox" ? /^(true|false)$/ : /^(true|false|1|0)$/i;
+  if ((key === "is_in_inbox" || BOOLEAN_KEY.test(key)) && !booleanValue.test(text)) {
     return `Filter '${key}' is not true or false; Paperless would ignore it and change every document.`;
   }
   return undefined;

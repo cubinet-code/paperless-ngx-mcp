@@ -310,6 +310,11 @@ export function registerDocumentTools(
       } else if (!documents || documents.length === 0) {
         throw new Error("Pass `documents` (IDs), or `all: true` with `filters`.");
       }
+      // Bulk selection reads JSON types literally (true, 1 and false are not the strings the filters
+      // parse, and falsy values are dropped), while the preview reads a query string. Send strings in
+      // both so they select the same documents.
+      const selectionFilters =
+        filters && Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, String(value)]));
 
       validateCustomFields(add_custom_fields);
 
@@ -390,7 +395,7 @@ export function registerDocumentTools(
       // When the change asks first, the preview also names the first documents.
       const preview = await api.getDocuments(
         `?${buildQueryString({
-          ...filters!,
+          ...selectionFilters!,
           page_size: asks ? LISTED_DOCUMENTS : 1,
           fields: asks ? "id,title" : "id",
         })}`
@@ -412,7 +417,7 @@ export function registerDocumentTools(
       const outcome = await awaitBulkTask(
         api,
         await api.bulkEditDocuments([], method, apiParameters, {
-          filters: filters!,
+          filters: selectionFilters!,
           excluded_documents,
         })
       );
