@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.5.1] — 2026-12-06
+
+Targets **Paperless-ngx 3.5** (tested against 3.5.1), hardens HTTP mode and file input, and moves to the MCP TypeScript SDK v2. From this release the version's major.minor follows the Paperless-ngx release it targets.
+
+**Upgrading:** HTTP deployments need changes. Remove `PAPERLESS_API_KEY` from the server and have each client send its own token. Pass `--host 0.0.0.0` in Docker and list the names clients use with `--allowedHosts` (see the README). Uploads by file path need `PAPERLESS_FILE_ROOT`. Start a new chat after updating.
 
 ### Changed (BREAKING)
 
