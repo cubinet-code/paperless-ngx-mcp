@@ -19,7 +19,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for [Paperle
 
 ## Compatibility
 
-Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.1.1` for Paperless 2.x. The package major version tracks the Paperless-ngx major it targets; there are no `1.x` or `2.x` releases.
+Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.1.1` for Paperless 2.x. The package's major.minor tracks the Paperless-ngx major.minor it targets (3.5.x targets Paperless 3.5); there are no `1.x` or `2.x` releases.
 
 ## Quick Start
 
