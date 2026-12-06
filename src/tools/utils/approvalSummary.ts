@@ -63,45 +63,138 @@ export const quoteAddresses = (addresses: string) =>
 const EMAIL = 3;
 const WEBHOOK = 4;
 
-/** The parts of a workflow action that decide where it sends documents. */
+interface EmailSettings {
+  id?: number | null;
+  to?: string;
+  subject?: string;
+  body?: string;
+  include_document?: boolean;
+}
+
+interface WebhookSettings {
+  id?: number | null;
+  url?: string;
+  use_params?: boolean;
+  as_json?: boolean;
+  params?: Record<string, string> | null;
+  headers?: Record<string, string> | null;
+  body?: string | null;
+  include_document?: boolean;
+}
+
+/** The parts of a workflow action that decide what it sends out of Paperless, and where. */
 export interface OutboundActionShape {
   id?: number | null;
   type?: number;
-  email?: { to?: string; include_document?: boolean } | null;
-  webhook?: { url?: string; include_document?: boolean } | null;
+  email?: EmailSettings | null;
+  webhook?: WebhookSettings | null;
 }
 
 export const isOutboundAction = (action: OutboundActionShape) =>
   action.type === EMAIL || action.type === WEBHOOK;
 
-/** Where an email or webhook action sends to, or undefined for other actions. */
-export function outboundTarget(action: OutboundActionShape): string | undefined {
-  if (action.type === EMAIL) return action.email?.to ?? "";
-  if (action.type === WEBHOOK) return action.webhook?.url ?? "";
-  return undefined;
-}
-
-/** Paperless returns secrets as asterisks; sent back, they mean "keep the stored value". */
+/** A masked secret (all asterisks), as our tools return header and param values. */
 const isMasked = (value: string) => /^\*+$/.test(value);
 
 /**
- * Whether `next` sends somewhere `stored` didn't: a new email or webhook
- * action, one that became one, or one whose recipient or URL changed. A
- * masked target sent back counts as unchanged.
+ * Header and param values sent back masked keep the stored value, so a
+ * round-tripped webhook doesn't store asterisks. Only for the same settings
+ * (no other settings id); a masked key the stored webhook lacks stays as sent.
  */
-export function isNewOutboundTarget(next: OutboundActionShape, stored: OutboundActionShape | undefined): boolean {
-  if (!isOutboundAction(next)) return false;
-  if (!stored || stored.type !== next.type) return true;
-  const target = outboundTarget(next)!;
-  return !isMasked(target) && target !== outboundTarget(stored);
+export function restoreMaskedWebhookValues<T extends WebhookSettings | null | undefined>(
+  next: T,
+  stored: WebhookSettings | null | undefined
+): T {
+  if (!next || !stored || (next.id != null && next.id !== stored.id)) return next;
+  const restore = (incoming?: Record<string, string> | null, kept?: Record<string, string> | null) =>
+    incoming
+      ? Object.fromEntries(
+          Object.entries(incoming).map(([key, value]) => [
+            key,
+            isMasked(value) && kept && key in kept ? kept[key] : value,
+          ])
+        )
+      : incoming;
+  return {
+    ...next,
+    ...(next.params !== undefined ? { params: restore(next.params, stored.params) } : {}),
+    ...(next.headers !== undefined ? { headers: restore(next.headers, stored.headers) } : {}),
+  };
 }
 
-/** Plain-language line naming where an email or webhook action sends to. */
-export function describeOutboundAction(action: OutboundActionShape): string {
+/** Whether a sent header or param map differs from the stored one; masked values of stored keys are unchanged. */
+function mapChanged(next: Record<string, string> | null | undefined, stored: Record<string, string> | null | undefined): boolean {
+  if (next === undefined) return false;
+  const n = next ?? {};
+  const s = stored ?? {};
+  if (Object.keys(n).length !== Object.keys(s).length) return true;
+  return Object.entries(n).some(([key, value]) => !(key in s) || (!isMasked(value) && value !== s[key]));
+}
+
+function attachmentChange(next: boolean | undefined, stored: boolean | undefined): string[] {
+  if (next === undefined || next === (stored ?? false)) return [];
+  return [next ? "now attaches the document" : "no longer attaches the document"];
+}
+
+function changedSettings(
+  next: EmailSettings | WebhookSettings | null | undefined,
+  stored: EmailSettings | WebhookSettings | null | undefined,
+  fields: Array<[string, string]>
+): string[] {
+  if (!next) return [];
+  const before = (stored ?? {}) as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  const changes: string[] = [];
+  if (next.id != null && next.id !== stored?.id) changes.push("uses the settings of another action");
+  for (const [field, label] of fields) {
+    if (field === "params" || field === "headers") {
+      if (mapChanged(after[field] as Record<string, string> | null | undefined, before[field] as Record<string, string> | null)) {
+        changes.push(`${label} changed`);
+      }
+    } else if (after[field] !== undefined && (after[field] ?? null) !== (before[field] ?? null)) {
+      changes.push(`${label} changed`);
+    }
+  }
+  return [...changes, ...attachmentChange(next.include_document, stored?.include_document)];
+}
+
+/**
+ * How `next` changes what an action sends out of Paperless, compared with
+ * `stored` (its current state, if any): `"new"` for a new email or webhook
+ * action or one that became one; the changed settings of an existing one;
+ * undefined when nothing it sends out changes. Only settings that are sent
+ * are compared; masked header and param values count as unchanged.
+ */
+export function outboundChanges(
+  next: OutboundActionShape,
+  stored: OutboundActionShape | undefined
+): "new" | string[] | undefined {
+  if (!isOutboundAction(next)) return undefined;
+  if (!stored || stored.type !== next.type) return "new";
+  const changes =
+    next.type === EMAIL
+      ? changedSettings(next.email, stored.email, [["to", "recipient"], ["subject", "subject"], ["body", "body"]])
+      : changedSettings(next.webhook, stored.webhook, [
+          ["url", "URL"],
+          ["use_params", "use_params"],
+          ["as_json", "as_json"],
+          ["params", "parameters"],
+          ["headers", "headers"],
+          ["body", "body"],
+        ]);
+  return changes.length > 0 ? changes : undefined;
+}
+
+/**
+ * Plain-language line naming where an email or webhook action sends to,
+ * followed by what changed when `changes` lists it.
+ */
+export function describeOutboundAction(action: OutboundActionShape, changes?: "new" | string[]): string {
   const config = action.type === EMAIL ? action.email : action.webhook;
   const attached = config?.include_document ? ", with the document attached" : "";
+  const changed = Array.isArray(changes) ? ` — ${changes.join(", ")}` : "";
   if (action.type === EMAIL) {
-    return `Sends an email to ${quoteAddresses(action.email?.to ?? "") || "(no recipient)"}${attached}`;
+    return `Sends an email to ${quoteAddresses(action.email?.to ?? "") || "(no recipient)"}${attached}${changed}`;
   }
   const url = action.webhook?.url ?? "";
   let host: string | undefined;
@@ -111,6 +204,6 @@ export function describeOutboundAction(action: OutboundActionShape): string {
     host = undefined;
   }
   return host
-    ? `Calls a webhook on host ${quoteDestination(host)} (URL ${quoteUntrusted(url, 200)})${attached}`
-    : `Calls a webhook at ${quoteDestination(url)}${attached}`;
+    ? `Calls a webhook on host ${quoteDestination(host)} (URL ${quoteUntrusted(url, 200)})${attached}${changed}`
+    : `Calls a webhook at ${quoteDestination(url)}${attached}${changed}`;
 }

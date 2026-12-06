@@ -27,7 +27,16 @@ const DOCS: Record<number, { id: number; title: string; owner: number | null }> 
 const webhookAction = (id: number, url: string, type = 4) => ({
   id,
   type,
-  webhook: { id: 50 + id, url, use_params: false, as_json: false, params: null, headers: null, body: "x", include_document: true },
+  webhook: {
+    id: 50 + id,
+    url,
+    use_params: false,
+    as_json: false,
+    params: { k: "v" },
+    headers: { Authorization: "Bearer s3cret" },
+    body: "x",
+    include_document: true,
+  },
 });
 const emailAction = (id: number, to: string) => ({
   id,
@@ -41,8 +50,13 @@ const STORED_WORKFLOW = {
   name: "Send to accountant",
   enabled: true,
   triggers: [{ id: 1, type: 5 }],
-  actions: [webhookAction(21, "https://hooks.example.net/old"), assignAction(22)],
+  actions: [webhookAction(21, "https://hooks.example.net/old"), assignAction(22), emailAction(24, "acct@example.com")],
 };
+const OLD_URL = "https://hooks.example.net/old";
+/** The stored webhook action 21 with some settings changed. */
+const hook = (changes: Record<string, unknown>) => ({ ...webhookAction(21, OLD_URL).webhook, ...changes });
+/** The stored email action 24 with some settings changed. */
+const mail = (changes: Record<string, unknown>) => ({ ...emailAction(24, "acct@example.com").email, ...changes });
 const ASSIGN_ONLY_WORKFLOW = { id: 4, name: "Tagger", triggers: [{ id: 2, type: 5 }], actions: [assignAction(23)] };
 const STORED_ACCOUNT = {
   id: 5,
@@ -60,6 +74,7 @@ const ROUTES: Record<string, unknown> = {
   "GET /workflows/": { count: 2, next: null, previous: null, results: [STORED_WORKFLOW, ASSIGN_ONLY_WORKFLOW] },
   "GET /workflow_actions/21/": STORED_WORKFLOW.actions[0],
   "GET /workflow_actions/22/": STORED_WORKFLOW.actions[1],
+  "GET /workflow_actions/24/": STORED_WORKFLOW.actions[2],
   "GET /workflow_actions/30/": { ...assignAction(30), webhook: webhookAction(30, "https://dormant.example.org/h").webhook },
   "GET /mail_accounts/5/": STORED_ACCOUNT,
 };
@@ -215,6 +230,65 @@ const ASKS: Case[] = [
     args: { id: 3, actions: [webhookAction(21, "https://hooks.example.net/old"), webhookAction(99, "https://hooks.example.net/old")] },
     shows: ['host "hooks.example.net"'],
   },
+  {
+    name: "update_workflow changing only the webhook body",
+    tool: "update_workflow",
+    args: { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ body: "changed" }) }, assignAction(22)] },
+    shows: ['"Send to accountant"', 'host "hooks.example.net"', "body changed"],
+  },
+  {
+    name: "update_workflow sending asterisks as the URL (Paperless doesn't mask it)",
+    tool: "update_workflow",
+    args: { id: 3, actions: [webhookAction(21, MASK), assignAction(22)] },
+    shows: ["URL changed"],
+  },
+  {
+    name: "update_workflow attaching the document to an email action",
+    tool: "update_workflow",
+    args: { id: 3, actions: [webhookAction(21, OLD_URL), { id: 24, type: 3, email: mail({ include_document: true }) }] },
+    shows: ['"acct@example.com"', "now attaches the document"],
+  },
+  ...(
+    [
+      [{ url: "https://hooks.example.net/other" }, "URL changed"],
+      [{ use_params: true }, "use_params changed"],
+      [{ as_json: true }, "as_json changed"],
+      [{ params: { k: "w" } }, "parameters changed"],
+      [{ params: { k: "v", extra: "1" } }, "parameters changed"],
+      [{ params: { k: MASK, extra: MASK } }, "parameters changed"],
+      [{ headers: { Authorization: "Bearer other" } }, "headers changed"],
+      [{ headers: {} }, "headers changed"],
+      [{ headers: null }, "headers changed"],
+      [{ headers: { Authorization: MASK, "X-New": MASK } }, "headers changed"],
+      [{ body: "new body" }, "body changed"],
+      [{ body: null }, "body changed"],
+      [{ include_document: false }, "no longer attaches the document"],
+      [{ id: 99 }, "uses the settings of another action"],
+    ] as Array<[Record<string, unknown>, string]>
+  ).map(
+    ([changes, shown]): Case => ({
+      name: `update_workflow_action changing webhook ${JSON.stringify(changes)}`,
+      tool: "update_workflow_action",
+      args: { id: 21, webhook: hook(changes) },
+      shows: ['"Send to accountant"', 'host "hooks.example.net"', shown],
+    })
+  ),
+  ...(
+    [
+      [{ to: "other@example.com" }, "recipient changed"],
+      [{ subject: "new subject" }, "subject changed"],
+      [{ body: "new body" }, "body changed"],
+      [{ include_document: true }, "now attaches the document"],
+      [{ id: 99 }, "uses the settings of another action"],
+    ] as Array<[Record<string, unknown>, string]>
+  ).map(
+    ([changes, shown]): Case => ({
+      name: `update_workflow_action changing email ${JSON.stringify(changes)}`,
+      tool: "update_workflow_action",
+      args: { id: 24, email: mail(changes) },
+      shows: ['"Send to accountant"', shown],
+    })
+  ),
   {
     name: "create_workflow_action with a webhook",
     tool: "create_workflow_action",
@@ -388,9 +462,11 @@ describe("everything else runs without asking", () => {
     { name: "run_workflow of an assignment-only workflow", tool: "edit_documents_bulk", args: { documents: [7], method: "run_workflow", workflow: 4 }, shows: [] },
     { name: "create_workflow with only an assignment", tool: "create_workflow", args: { name: "Tagger", triggers: [{ type: 2 }], actions: [{ type: 1, assign_tags: [1] }] }, shows: [] },
     { name: "update_workflow renaming", tool: "update_workflow", args: { id: 3, name: "Renamed" }, shows: [] },
-    { name: "update_workflow keeping the webhook target", tool: "update_workflow", args: { id: 3, actions: [{ ...webhookAction(21, "https://hooks.example.net/old"), webhook: { ...webhookAction(21, "x").webhook, url: "https://hooks.example.net/old", body: "changed" } }, assignAction(22)] }, shows: [] },
-    { name: "update_workflow sending a masked target back", tool: "update_workflow", args: { id: 3, actions: [webhookAction(21, MASK), assignAction(22)] }, shows: [] },
-    { name: "update_workflow_action changing only the webhook body", tool: "update_workflow_action", args: { id: 21, webhook: { url: "https://hooks.example.net/old", body: "new body" } }, shows: [] },
+    { name: "update_workflow sending the stored actions back unchanged", tool: "update_workflow", args: { id: 3, actions: STORED_WORKFLOW.actions }, shows: [] },
+    { name: "update_workflow sending masked header and param values back", tool: "update_workflow", args: { id: 3, actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) }, assignAction(22)] }, shows: [] },
+    { name: "update_workflow_action sending the stored webhook back", tool: "update_workflow_action", args: { id: 21, webhook: hook({}) }, shows: [] },
+    { name: "update_workflow_action sending a masked header back", tool: "update_workflow_action", args: { id: 21, webhook: hook({ headers: { Authorization: MASK } }) }, shows: [] },
+    { name: "update_workflow_action sending the stored email back", tool: "update_workflow_action", args: { id: 24, email: mail({}) }, shows: [] },
     { name: "create_workflow_action assignment", tool: "create_workflow_action", args: { type: 1, assign_tags: [1] }, shows: [] },
     { name: "update_mail_account name only", tool: "update_mail_account", args: { id: 5, name: "Renamed" }, shows: [] },
     { name: "update_mail_account sending the masked password back", tool: "update_mail_account", args: { id: 5, password: MASK }, shows: [] },
@@ -406,6 +482,22 @@ describe("everything else runs without asking", () => {
       assert.ok(writes.length > 0, "the write happens");
     });
   }
+});
+
+describe("masked header and param values keep the stored ones", () => {
+  test("update_workflow and update_workflow_action write the stored secret, not the asterisks", async () => {
+    const { call, writes } = setup(DECLINED);
+    await call("update_workflow", {
+      id: 3,
+      actions: [{ ...webhookAction(21, OLD_URL), webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) }],
+    });
+    await call("update_workflow_action", { id: 21, webhook: hook({ headers: { Authorization: MASK }, params: { k: MASK } }) });
+    const [workflow, action] = writes.map((w) => w.body as Record<string, any>);
+    for (const webhook of [workflow.actions[0].webhook, action.webhook]) {
+      assert.deepEqual(webhook.headers, { Authorization: "Bearer s3cret" });
+      assert.deepEqual(webhook.params, { k: "v" });
+    }
+  });
 });
 
 describe("mode off", () => {

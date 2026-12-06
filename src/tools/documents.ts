@@ -319,7 +319,7 @@ export function registerDocumentTools(
               ? [`${destructive} ${documentCount(count)}${all ? " matching the filters below" : ""} (method ${method}):`]
               : [
                   `Run workflow ${quoteUntrusted(workflowName ?? "")} on ${documentCount(count)}${all ? " matching the filters below" : ""}. It sends documents out of Paperless:`,
-                  ...outbound.map(describeOutboundAction),
+                  ...outbound.map((action) => describeOutboundAction(action)),
                 ]),
             ...(all
               ? [

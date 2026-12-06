@@ -1,13 +1,26 @@
-import { before, test, describe } from "node:test";
+import { after, before, test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { isInputRequiredResult, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalStateVerify, createApprovalGate } from "../../src/approval";
 import { createHarness, type E2EHarness } from "./harness";
 import { seed } from "./setup/seed";
-import { seedDocument } from "./setup/document";
+import { eventually, seedDocument } from "./setup/document";
 
 const BASE_URL = process.env.PAPERLESS_E2E_URL ?? "http://localhost:8001";
 const NOT_APPROVED = "Not approved — nothing was changed.";
+const MASK = "**********";
+
+interface StoredAction {
+  id: number;
+  type: number;
+  email: { id: number; to: string; subject: string; body: string; include_document: boolean } | null;
+  webhook: { id: number; url: string; headers: Record<string, string> | null; [key: string]: unknown } | null;
+}
+interface StoredWorkflow {
+  id: number;
+  name: string;
+  actions: StoredAction[];
+}
 
 /** The first round of a call, as the SDK hands it to a tool: no state, no answers. */
 const firstRound = { mcpReq: { requestState: () => undefined } } as unknown as ServerContext;
@@ -73,6 +86,99 @@ describe("approval of critical actions (e2e)", () => {
     assert.equal(result.isError, undefined);
     assert.equal(text(result), NOT_APPROVED);
     assert.deepEqual(await shareLinkIds(), before);
+  });
+
+  describe("workflows that send documents out", () => {
+    let tagId: number;
+    let webhookWorkflow: StoredWorkflow;
+    let emailWorkflow: StoredWorkflow;
+    const stamp = `${Date.now()}`;
+
+    before(async () => {
+      tagId = (await harness.callTool<{ id: number }>("create_tag", { name: `approval-ran-${stamp}` })).id;
+      // Set up through the raw API: creating them through the tools would ask too.
+      webhookWorkflow = await harness.api.request<StoredWorkflow>("/workflows/", {
+        method: "POST",
+        body: JSON.stringify({
+          name: `approval-webhook-${stamp}`,
+          triggers: [{ type: 5 }],
+          actions: [
+            { type: 1, assign_tags: [tagId] },
+            {
+              type: 4,
+              webhook: {
+                url: "https://example.invalid/hook",
+                use_params: false,
+                as_json: false,
+                params: null,
+                headers: { Authorization: "Bearer s3cret" },
+                body: "x",
+                include_document: false,
+              },
+            },
+          ],
+        }),
+      });
+      emailWorkflow = await harness.api.request<StoredWorkflow>("/workflows/", {
+        method: "POST",
+        body: JSON.stringify({
+          name: `approval-email-${stamp}`,
+          triggers: [{ type: 5 }],
+          actions: [{ type: 3, email: { to: "nobody@example.invalid", subject: "s", body: "b", include_document: false } }],
+        }),
+      });
+    });
+
+    after(async () => {
+      for (const w of [webhookWorkflow, emailWorkflow]) {
+        if (w) await harness.api.request(`/workflows/${w.id}/`, { method: "DELETE" });
+      }
+    });
+
+    const docTags = async () => (await harness.callTool<{ tags: Array<{ id: number }> }>("get_document", { id: doc.id })).tags.map((t) => t.id);
+
+    test("run_workflow of a webhook workflow asks; declined, it doesn't run; approved, it does", async () => {
+      const args = { documents: [doc.id], method: "run_workflow", workflow: webhookWorkflow.id };
+      const declined = await callWithAnswer(harness, "edit_documents_bulk", args, { action: "decline" });
+      assert.ok(declined.prompt.includes(`"${webhookWorkflow.name}"`), declined.prompt);
+      assert.ok(declined.prompt.includes('host "example.invalid"'), declined.prompt);
+      assert.equal(text(declined.result), NOT_APPROVED);
+      // The workflow's own assignment action would tag the document if it ran.
+      await new Promise((r) => setTimeout(r, 3000));
+      assert.ok(!(await docTags()).includes(tagId), "a declined workflow didn't run");
+
+      const approved = await callWithAnswer(harness, "edit_documents_bulk", args, { action: "accept", content: { approve: true } });
+      assert.equal(approved.result.isError, undefined, text(approved.result));
+      await eventually(async () => ((await docTags()).includes(tagId) ? true : undefined));
+    });
+
+    test("attaching the document to an existing email action asks; declined, nothing changes", async () => {
+      const action = emailWorkflow.actions[0];
+      const { prompt, result } = await callWithAnswer(
+        harness,
+        "update_workflow_action",
+        { id: action.id, email: { ...action.email, include_document: true } },
+        { action: "decline" }
+      );
+      assert.ok(prompt.includes("now attaches the document"), prompt);
+      assert.equal(text(result), NOT_APPROVED);
+      const stored = await harness.api.request<StoredAction>(`/workflow_actions/${action.id}/`);
+      assert.equal(stored.email!.include_document, false);
+    });
+
+    // Through update_workflow: Paperless 3.5.1 answers a PATCH of
+    // /workflow_actions/<id>/ that carries a webhook object with HTTP 500.
+    test("sending a masked header back doesn't ask and keeps the stored secret", async () => {
+      const current = await harness.api.request<StoredWorkflow>(`/workflows/${webhookWorkflow.id}/`);
+      const actions = current.actions.map((a) =>
+        a.webhook ? { ...a, webhook: { ...a.webhook, headers: { Authorization: MASK } } } : a
+      );
+      const result: unknown = await harness.callToolRaw("update_workflow", { id: webhookWorkflow.id, actions }, firstRound);
+      assert.ok(!isInputRequiredResult(result), "no prompt for an unchanged webhook");
+      assert.equal((result as CallToolResult).isError, undefined, text(result as CallToolResult));
+      const stored = await harness.api.request<StoredWorkflow>(`/workflows/${webhookWorkflow.id}/`);
+      assert.deepEqual(stored.actions.find((a) => a.type === 4)!.webhook!.headers, { Authorization: "Bearer s3cret" });
+    });
   });
 
   test("approved create_share_link creates the link", async () => {
