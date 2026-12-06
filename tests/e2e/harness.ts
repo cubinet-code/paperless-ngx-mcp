@@ -13,6 +13,7 @@ import { registerSystemTools } from "../../src/tools/system";
 import { registerTagTools } from "../../src/tools/tags";
 import { registerMailTools } from "../../src/tools/mail";
 import { registerWorkflowTools } from "../../src/tools/workflows";
+import { version } from "../../package.json";
 import type { ApprovalGate } from "../../src/approval";
 import type { FileInputPolicy } from "../../src/tools/utils/fileInput";
 import type { ToolResult } from "../../src/tools/utils/middlewares";
@@ -73,7 +74,7 @@ export function createHarness(
   registerShareLinkTools(server, api, approval);
   registerWorkflowTools(server, api, approval);
   registerMailTools(server, api, approval);
-  registerSystemTools(server, api);
+  registerSystemTools(server, api, { version, profile: "full", approval: "ask" });
 
   async function callToolRaw(
     name: string,

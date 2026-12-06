@@ -1,5 +1,6 @@
 import { before, test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { version } from "../../package.json";
 import { createHarness, type E2EHarness } from "./harness";
 import { ensureCustomField, seed } from "./setup/seed";
 import { seedDocument } from "./setup/document";
@@ -16,8 +17,9 @@ describe("system & task insight tools (e2e)", () => {
   });
 
   test("get_system_status reports the Paperless version", async () => {
-    const status = await harness.callTool<{ pngx_version: string }>("get_system_status");
+    const status = await harness.callTool<{ pngx_version: string; mcp_server: Record<string, string> }>("get_system_status");
     assert.match(status.pngx_version, /^3\.5\./);
+    assert.deepEqual(status.mcp_server, { version, profile: "full", approval: "ask" });
   });
 
   test("task insight tools return their documented shapes", async () => {

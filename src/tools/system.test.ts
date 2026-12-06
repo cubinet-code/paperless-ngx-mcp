@@ -1,6 +1,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { registerSystemTools } from "./system";
 import { createMockServer, createMockApi, getTextContent } from "./test-helpers";
 
@@ -251,5 +253,44 @@ describe("get_filing_options", () => {
       storage_paths: [{ id: 1, name: "Archiv" }],
       custom_fields: [{ id: 4, name: "Betrag", data_type: "monetary" }],
     });
+  });
+});
+
+describe("get_system_status tool", () => {
+  test("adds the MCP server's version, profile and approval mode to Paperless's status", async () => {
+    const { server, tools } = createMockServer();
+    registerSystemTools(
+      server,
+      createMockApi({ request: async (path: string) => (path === "/status/" ? { pngx_version: "3.5.1" } : {}) }),
+      { version: "9.9.9", profile: "organize", approval: "off" }
+    );
+
+    const result = await tools.get("get_system_status")!.callback({});
+
+    assert.deepEqual(getTextContent(result), {
+      pngx_version: "3.5.1",
+      mcp_server: { version: "9.9.9", profile: "organize", approval: "off" },
+    });
+    assert.match(tools.get("get_system_status")!.description ?? "", /version, access profile and approval mode/);
+  });
+
+  test("createServer reports the package version and the options it was given", async () => {
+    const { createServer } = await import("../server");
+    const { version } = await import("../../package.json");
+    const server = createServer(
+      createMockApi({ request: async () => ({ pngx_version: "3.5.1" }) }),
+      undefined,
+      { profile: "read", approval: "off" }
+    );
+    const client = new Client({ name: "system-test", version: "0" }, { capabilities: {} });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    try {
+      const result = (await client.callTool({ name: "get_system_status", arguments: {} })) as { content: Array<{ text: string }> };
+      assert.deepEqual(JSON.parse(result.content[0].text).mcp_server, { version, profile: "read", approval: "off" });
+    } finally {
+      await client.close();
+    }
   });
 });

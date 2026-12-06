@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PaperlessAPI } from "../api/PaperlessAPI";
+import type { ApprovalMode } from "../approval";
+import type { Profile } from "../profiles";
 import { Annotations } from "./utils/annotations";
 import { arrayNotEmpty } from "./utils/empty";
 import { withErrorHandling } from "./utils/middlewares";
@@ -17,7 +19,14 @@ interface Task {
   [key: string]: unknown;
 }
 
-export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
+/** What this MCP server runs as, reported by get_system_status next to Paperless's own status. */
+export interface McpServerStatus {
+  version: string;
+  profile: Profile;
+  approval: ApprovalMode;
+}
+
+export function registerSystemTools(server: McpServer, api: PaperlessAPI, mcpServer?: McpServerStatus) {
   server.registerTool(
     "get_statistics",
     {
@@ -36,14 +45,14 @@ export function registerSystemTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "get_system_status",
     {
-      description: "Get Paperless server status: the Paperless-ngx version (pngx_version), install type, storage, and the health of the database, search index, classifier, task queue and last sanity check. Use this to find out which Paperless version you are talking to.",
+      description: "Get Paperless server status: the Paperless-ngx version (pngx_version), install type, storage, and the health of the database, search index, classifier, task queue and last sanity check. Also reports this MCP server's own version, access profile and approval mode (mcp_server). Use this to find out which Paperless version you are talking to.",
       inputSchema: z.object({}),
       annotations: Annotations.READ,
     },
     withErrorHandling(async () => {
       const response = await api.request("/status/");
       return {
-        content: [{ type: "text", text: JSON.stringify(response) }],
+        content: [{ type: "text", text: JSON.stringify(mcpServer ? { ...(response as object), mcp_server: mcpServer } : response) }],
       };
     })
   );
