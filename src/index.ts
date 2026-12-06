@@ -44,7 +44,7 @@ const {
     fileRoot: { type: "string" },
     approval: { type: "string" },
     profile: { type: "string" },
-    // Accepted so existing command lines keep parsing; HTTP mode no longer has sessions.
+    // Accepted so existing command lines keep parsing; the HTTP session limits are fixed (httpSessions.ts), so these are ignored.
     maxSessions: { type: "string" },
     sessionIdleMinutes: { type: "string" },
   },
