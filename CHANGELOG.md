@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `express` `5.2.1` → `5.3.0`. The build moves to TypeScript 7 (`tsconfig.json` now uses `module: node20`; the output is still CommonJS), and the workflows to `actions/checkout` v7.0.1 and `actions/setup-node` v7.2.0. Development dependencies `@types/node` 26 and `tsx` 4.23.15.
+
 ## [3.5.2] — 2026-12-07
 
 Hardens the server against what a malicious document or a misbehaving client can make the assistant do. **Most installs need no new settings**, but read the breaking changes below.
