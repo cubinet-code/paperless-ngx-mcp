@@ -94,10 +94,20 @@ jobs:
           curl -fsSLO "$base/registry_1.8.1_checksums.txt"
           grep -E '  mcp-publisher_linux_amd64\.tar\.gz$' registry_1.8.1_checksums.txt | sha256sum -c -
           tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+      # The registry checks that the version exists on npm, and a version npm
+      # has just published can take a minute or two to show up there. Retry
+      # only that error; any other failure fails at once.
       - name: Publish to the MCP Registry
         run: |
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if out=$(./mcp-publisher publish 2>&1); then echo "$out"; exit 0; fi
+            echo "$out"
+            echo "$out" | grep -q "was not found" || exit 1
+            echo "npm doesn't show this version to the registry yet; retrying in 30 s (attempt $attempt of 8)"
+            sleep 30
+          done
+          exit 1
 
   docker:
     needs: publish

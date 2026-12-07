@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Release: the MCP Registry step retries for up to 4 minutes while npm doesn't yet show a just-published version to the registry, instead of failing and needing a manual re-run.
+
 ## [3.5.3] — 2026-12-07
 
 Maintenance release: dependency and build updates, no change in behavior.
