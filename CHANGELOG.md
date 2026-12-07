@@ -2,11 +2,14 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.5.3] — 2026-12-07
+
+Maintenance release: dependency and build updates, no change in behavior.
 
 ### Changed
 
 - `express` `5.2.1` → `5.3.0`. The build moves to TypeScript 7 (`tsconfig.json` now uses `module: node20`; the output is still CommonJS), and the workflows to `actions/checkout` v7.0.1 and `actions/setup-node` v7.2.0. Development dependencies `@types/node` 26 and `tsx` 4.23.15.
+- CI builds the Docker image for amd64 and arm64 on every push and pull request (without publishing it) and checks that it starts, so a broken image fails before a release.
 
 ## [3.5.2] — 2026-12-07
 
