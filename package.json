@@ -50,7 +50,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "axios": "^1.16.0",
     "express": "^5.3.0",
-    "form-data": "^4.0.5",
+    "form-data": "^4.0.7",
     "zod": "^4.4.3"
   },
   "devDependencies": {
