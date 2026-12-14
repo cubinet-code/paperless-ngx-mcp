@@ -87,6 +87,48 @@ describe("edit_documents_bulk (e2e) — payload shapes accepted by current Paper
     assert.equal(after.owner, newOwner);
   });
 
+  test("set_permissions with merge sets the owner only where there is none, and says so; list_documents filters by owner", async () => {
+    const auth = { headers: { Authorization: `Token ${token}` }, timeout: 10_000 };
+    const newOwner = (await axios.post<{ id: number }>(
+      `${BASE_URL}/api/users/`,
+      { username: `e2e-owner-${Date.now()}`, password: "e2e-owner-pw-1234", is_staff: false, is_superuser: false },
+      auth
+    )).data.id;
+    const [{ id: owned }, { id: unowned }] = await Promise.all([
+      seedDocument(token, "owner-merge-owned"),
+      seedDocument(token, "owner-merge-unowned"),
+    ]);
+    const originalOwner = (await fetchDocument(token, owned)).owner;
+    assert.notEqual(originalOwner, null, "a document uploaded by a user is owned by that user");
+    const noGrants = { view: { users: [], groups: [] }, change: { users: [], groups: [] } };
+    await harness.callTool("edit_documents_bulk", {
+      documents: [unowned], method: "set_permissions", set_permissions: noGrants, owner: null, merge: false,
+    });
+
+    const merged = await harness.callTool<{ note?: string }>("edit_documents_bulk", {
+      documents: [owned, unowned], method: "set_permissions", set_permissions: noGrants, owner: newOwner, merge: true,
+    });
+    assert.match(String(merged.note), /only on documents that have no owner/);
+    assert.equal((await fetchDocument(token, owned)).owner, originalOwner, "merge keeps an existing owner");
+    assert.equal((await fetchDocument(token, unowned)).owner, newOwner, "merge sets the owner where there was none");
+
+    await harness.callTool("edit_documents_bulk", {
+      documents: [owned], method: "set_permissions", set_permissions: noGrants, owner: newOwner, merge: false,
+    });
+    assert.equal((await fetchDocument(token, owned)).owner, newOwner, "merge: false replaces the owner");
+
+    type Page = { results: Array<{ id: number }> };
+    const byOwner = await harness.callTool<Page>("list_documents", { owner: newOwner, ids: [owned, unowned], fields: ["id"] });
+    assert.deepEqual(byOwner.results.map((d) => d.id).sort(), [owned, unowned].sort());
+    await harness.callTool("edit_documents_bulk", {
+      documents: [unowned], method: "set_permissions", set_permissions: noGrants, owner: null, merge: false,
+    });
+    const withoutOwner = await harness.callTool<Page>("list_documents", { has_owner: false, ids: [owned, unowned], fields: ["id"] });
+    assert.deepEqual(withoutOwner.results.map((d) => d.id), [unowned]);
+    const withOwner = await harness.callTool<Page>("list_documents", { has_owner: true, ids: [owned, unowned], fields: ["id"] });
+    assert.deepEqual(withOwner.results.map((d) => d.id), [owned]);
+  });
+
   test("all + filters reassigns every document of one correspondent to another", async () => {
     const stamp = Date.now();
     const make = async (name: string) =>

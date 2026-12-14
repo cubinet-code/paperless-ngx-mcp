@@ -53,6 +53,11 @@ function getContentDispositionHeader(headers: unknown): string | null {
 // Paperless answers OK for remove_password even when it skipped a document
 // (its latest version isn't encrypted) or the password was wrong — only a
 // successful unlock queues a consume task. Say so, so the agent verifies.
+// Upstream bulk_edit.set_permissions: with merge it runs
+// `qs.filter(owner__isnull=True).update(owner=owner)`, and still answers OK.
+const MERGE_OWNER_NOTE =
+  "With merge: true, Paperless sets the owner only on documents that have no owner; documents that already had one keep it. To change an existing owner, use merge: false (it also replaces the view and change grants with the ones given).";
+
 const REMOVE_PASSWORD_NOTE =
   "Paperless reports OK even when it skips a document whose latest version is not encrypted, or when the password is wrong. A successful unlock adds a new version (update_document=true) or a new document within seconds — check get_document's versions, or list_tasks with task_type consume_file.";
 
@@ -152,7 +157,7 @@ export function registerDocumentTools(
   server.registerTool(
     "edit_documents_bulk",
     {
-      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password, run_workflow. For per-document field edits including title, content, created (date), archive_serial_number, or owner, use update_document instead — those fields are not editable here. Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. When the method asks for approval, exactly the documents the prompt counted are changed (by id, at most 10,000), even if more match by the time it is approved. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine. Method run_workflow runs a workflow that has a manual trigger (type 5) on the selected documents (needs `workflow`; `filter_documents` defaults to true); its actions can email or call webhooks, and they run in a further background task, so their effects can appear a few seconds after this call returns. Paperless runs every bulk operation as a background task: this tool waits for it (up to 60 s) and reports its status, and a failed task is returned as an error.",
+      description: "Apply ONE of a fixed set of operations to MANY documents at once. Methods: set_correspondent, set_document_type, set_storage_path, add_tag, remove_tag, modify_tags, modify_custom_fields, set_permissions, delete, reprocess, merge, split, rotate, delete_pages, edit_pdf, remove_password, run_workflow. For per-document field edits including title, content, created (date) or archive_serial_number, use update_document instead — those fields are not editable here. Method set_permissions sets the owner of many documents (with merge: false to replace an existing owner). Note: 'remove_tag' only removes the tag from the specified documents (tag stays in the system); 'delete_tag' permanently deletes the tag from the entire system. ⚠️ WARNING: method 'delete' permanently deletes documents and requires confirm=true. Select documents either by `documents` (IDs) or by `all: true` + `filters` — Paperless document filter names such as correspondent__id, tags__id__all, document_type__id, title_content, created__date__gte or query (full text); the filter form changes every matching document in one call, e.g. reassigning all documents from a duplicate correspondent before deleting it. Unknown filter keys are refused, and the result reports matched_documents. When the method asks for approval, exactly the documents the prompt counted are changed (by id, at most 10,000), even if more match by the time it is approved. all=true is not supported for merge, split, delete_pages, edit_pdf or remove_password. Method remove_password strips a PDF password (needs `password`); with update_document=true the unlocked file is stored as a new version of the same document. Method reprocess accepts remote_ocr=true to use the configured remote OCR engine. Method run_workflow runs a workflow that has a manual trigger (type 5) on the selected documents (needs `workflow`; `filter_documents` defaults to true); its actions can email or call webhooks, and they run in a further background task, so their effects can appear a few seconds after this call returns. Paperless runs every bulk operation as a background task: this tool waits for it (up to 60 s) and reports its status, and a failed task is returned as an error.",
       inputSchema: z.object({
         documents: z
           .array(z.number())
@@ -228,7 +233,7 @@ export function registerDocumentTools(
           .boolean()
           .optional()
           .describe(
-            "When true with set_permissions, merges with existing permissions instead of replacing."
+            "With set_permissions: true adds the given grants to the existing ones, and sets the owner only on documents without one (an existing owner is kept). false replaces the grants and the owner."
           ),
         operations: z
           .array(
@@ -301,6 +306,16 @@ export function registerDocumentTools(
         }
       }
       if (args.method === "delete") requireConfirm(args.confirm);
+      const withNotes = <T extends { note?: string }>(outcome: T): T => {
+        const note = [
+          outcome.note,
+          args.method === "remove_password" ? REMOVE_PASSWORD_NOTE : undefined,
+          args.method === "set_permissions" && args.merge && args.owner != null ? MERGE_OWNER_NOTE : undefined,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return note ? { ...outcome, note } : outcome;
+      };
       const {
         documents,
         all,
@@ -417,11 +432,7 @@ export function registerDocumentTools(
           content: [
             {
               type: "text",
-              text: JSON.stringify(
-                method === "remove_password"
-                  ? { ...outcome, note: [outcome.note, REMOVE_PASSWORD_NOTE].filter(Boolean).join(" ") }
-                  : outcome
-              ),
+              text: JSON.stringify(withNotes(outcome)),
             },
           ],
         };
@@ -469,7 +480,7 @@ export function registerDocumentTools(
         if (approved.ids.length === 0) return noMatch;
         const outcome = await awaitBulkTask(api, await api.bulkEditDocuments(approved.ids, method, apiParameters));
         return {
-          content: [{ type: "text", text: JSON.stringify({ ...outcome, matched_documents: approved.ids.length }) }],
+          content: [{ type: "text", text: JSON.stringify({ ...withNotes(outcome), matched_documents: approved.ids.length }) }],
         };
       }
 
@@ -487,7 +498,7 @@ export function registerDocumentTools(
         content: [
           {
             type: "text",
-            text: JSON.stringify({ ...outcome, matched_documents: preview.count }),
+            text: JSON.stringify({ ...withNotes(outcome), matched_documents: preview.count }),
           },
         ],
       };
@@ -606,6 +617,11 @@ export function registerDocumentTools(
           .optional()
           .describe("true = only documents Paperless flagged as possible duplicates (the same file as another document); false = only documents without. get_document lists the matching documents in duplicate_documents (list results leave that field empty)."),
         custom_field_query: z.string().optional().describe(CUSTOM_FIELD_QUERY_DESCRIPTION),
+        owner: z.number().optional().describe("Only documents owned by this user ID"),
+        has_owner: z
+          .boolean()
+          .optional()
+          .describe("false = only documents without an owner (every user with document permissions can see them); true = only documents with one"),
       }),
       annotations: Annotations.READ,
     },
@@ -615,6 +631,8 @@ export function registerDocumentTools(
         document_type,
         tag,
         storage_path,
+        owner,
+        has_owner,
         ids,
         fields,
         ...rest
@@ -627,6 +645,8 @@ export function registerDocumentTools(
         document_type__id: document_type,
         tags__id: tag,
         storage_path__id: storage_path,
+        owner__id: owner,
+        owner__isnull: has_owner === undefined ? undefined : !has_owner,
       });
       const docsResponse = await api.getDocuments(
         queryString ? `?${queryString}` : ""

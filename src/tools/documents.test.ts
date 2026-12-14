@@ -134,6 +134,40 @@ describe("edit_documents_bulk — set_permissions", () => {
       "must not wrap payload in legacy permissions object"
     );
   });
+
+  // Paperless sets the owner only on documents without one when merging, and
+  // still reports success, so the result says so.
+  test("merge with an owner notes that existing owners are kept", async () => {
+    const { api } = bulkEditCapture();
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api, undefined, confirmOnly);
+    const grants = { view: { users: [], groups: [] }, change: { users: [], groups: [] } };
+
+    const merged = getTextContent(
+        await tools.get("edit_documents_bulk")!.callback({
+          documents: [1], method: "set_permissions", set_permissions: grants, owner: 3, merge: true, confirm: true,
+        })
+    ) as { note?: string };
+    assert.match(String(merged.note), /only on documents that have no owner/);
+    assert.match(String(merged.note), /merge: false/);
+
+    const replaced = getTextContent(
+        await tools.get("edit_documents_bulk")!.callback({
+          documents: [1], method: "set_permissions", set_permissions: grants, owner: 3, merge: false, confirm: true,
+        })
+    ) as { note?: string };
+    assert.equal(replaced.note, undefined);
+  });
+
+  test("descriptions say merge keeps an existing owner and that the owner is set here", () => {
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, createMockApi({}), undefined, confirmOnly);
+    const tool = tools.get("edit_documents_bulk")!;
+    const shape = tool.schema as z.ZodRawShape;
+
+    assert.match(String(shape.merge.description), /existing owner is kept/);
+    assert.doesNotMatch(String(tool.description), /or owner, use update_document/);
+  });
 });
 
 describe("edit_documents_bulk — edit_pdf", () => {
@@ -589,6 +623,30 @@ describe("list_documents — 3.2 filters", () => {
     const params = new URLSearchParams(calledPath.replace(/^\?/, ""));
     assert.equal(params.get("has_duplicates"), "true");
     assert.equal(params.get("custom_field_query"), '["Amount","gte",100]');
+  });
+
+  test("forwards owner and has_owner as owner__id and owner__isnull", async () => {
+    const paths: string[] = [];
+    const api = createMockApi({
+      getDocuments: async (query: string) => {
+        paths.push(query);
+        return { count: 0, next: null, previous: null, results: [] };
+      },
+    });
+    const { server, tools } = createMockServer();
+    registerDocumentTools(server, api, undefined, confirmOnly);
+    const tool = tools.get("list_documents")!;
+
+    await tool.callback(getZodSchemaShape(tool.schema).parse({ owner: 3 }));
+    await tool.callback(getZodSchemaShape(tool.schema).parse({ has_owner: false }));
+    await tool.callback(getZodSchemaShape(tool.schema).parse({ has_owner: true }));
+
+    const params = paths.map((p) => new URLSearchParams(p.replace(/^\?/, "")));
+    assert.equal(params[0].get("owner__id"), "3");
+    assert.equal(params[1].get("owner__isnull"), "true");
+    assert.equal(params[2].get("owner__isnull"), "false");
+    assert.equal(params[0].get("owner"), null);
+    assert.equal(params[1].get("has_owner"), null);
   });
 
   test("custom_field_query is documented as a JSON expression", () => {

@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `list_documents` filters by owner: `owner` (user ID) and `has_owner` (`false` = documents without an owner).
+
+### Fixed
+
+- `edit_documents_bulk` `set_permissions` with `merge: true` no longer looks like it changed an owner it didn't. Paperless sets the owner only on documents without one when merging, and still answers OK. The result now says so, and the `merge` description and the tool description explain it (the tool description wrongly said the owner can't be set here).
+
 ## [3.5.4] — 2026-12-14
 
 Maintenance release: MCP SDK 2.5.0 and the Docker image on Node 26 LTS, no change in behavior.
