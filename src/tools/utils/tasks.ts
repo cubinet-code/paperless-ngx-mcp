@@ -48,8 +48,11 @@ export async function pollConsumeTask(
 /**
  * How long a bulk tool waits for Paperless to run its queued task. Most bulk
  * operations finish in well under a second; this only bounds the slow ones.
+ * It stays well under 60 s: MCP clients commonly give a request 60 s (Claude
+ * Code does for HTTP servers), and a client that ignores progress
+ * notifications would give up just before a 60 s wait returns.
  */
-export const BULK_TASK_WAIT_MS = 60_000;
+export const BULK_TASK_WAIT_MS = 50_000;
 
 export interface BulkTaskOutcome {
   result: string;

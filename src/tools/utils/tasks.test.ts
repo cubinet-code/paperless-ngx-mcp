@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { isTerminalTaskStatus, pollConsumeTask } from "./tasks";
+import { BULK_TASK_WAIT_MS, isTerminalTaskStatus, pollConsumeTask } from "./tasks";
 import { createMockApi } from "../test-helpers";
 
 const page = (results: unknown[]) => ({
@@ -47,4 +47,8 @@ describe("pollConsumeTask", () => {
     assert.equal(task?.status, "success");
     assert.deepEqual(task?.related_document_ids, [42]);
   });
+});
+
+test("bulk tools stop waiting well before the 60 s that MCP clients commonly allow a request", async () => {
+  assert.ok(BULK_TASK_WAIT_MS <= 50_000);
 });

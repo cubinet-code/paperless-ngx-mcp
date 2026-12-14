@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Long tool calls no longer fail in Claude Code with "The operation timed out." Claude Code gives a remote (HTTP) MCP server 60 s per request, and bulk tools waited up to 60 s for the Paperless task, so a slow bulk edit (e.g. `set_permissions` on a few hundred documents) was cut off just before its answer arrived. Paperless still carried it out. Two changes:
+  - Every tool now sends a progress notification every 10 s while it runs, when the client asks for progress. That restarts the client's timer, so `post_document` / `upload_document_version` with a long `poll_timeout_seconds` and large downloads aren't cut off either.
+  - Bulk tools wait at most 50 s, then return the task id with a "still running" note, so clients that ignore progress stay under 60 s too.
+
 ## [3.6.0] — 2026-12-14
 
 Targets Paperless-ngx 3.6 (tested against 3.6.0), and adds tools for its new OCR templates. For Paperless 3.5, stay on `paperless-ngx-mcp@3.5.4`.

@@ -116,7 +116,7 @@ export function registerDocumentVersionTools(
   server.registerTool(
     "merge_documents_as_versions",
     {
-      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Paperless runs it as a background task; the tool waits for it (up to 60 s) and reports its status." + VERSION_TAGS_NOTE,
+      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Paperless runs it as a background task; the tool waits for it (up to 50 s) and reports its status." + VERSION_TAGS_NOTE,
       inputSchema: z.object({
         root_document_id: z.number().describe("The document that keeps existing and receives the versions"),
         merge_documents: z.array(z.number()).min(1).describe("Documents to turn into versions of the root"),

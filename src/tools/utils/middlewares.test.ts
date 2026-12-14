@@ -151,3 +151,56 @@ describe("withErrorHandling", () => {
     assert.equal(await scrubbed(sealed), "Token ***");
   });
 });
+
+describe("withErrorHandling keeps long calls alive with progress notifications", () => {
+  type Notification = { method: string; params: { progressToken: unknown; progress: number } };
+
+  const pending = () => {
+    let finish!: () => void;
+    const done = new Promise<{ content: [] }>((resolve) => (finish = () => resolve({ content: [] })));
+    return { done, finish };
+  };
+
+  test("sends one every 10 s while the tool runs, and stops when it returns", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const sent: Notification[] = [];
+    const call = pending();
+    const handler = withErrorHandling(() => call.done);
+    const ctx = { mcpReq: { _meta: { progressToken: 7 }, notify: async (n: Notification) => void sent.push(n) } };
+
+    const result = handler({} as any, ctx as any);
+    t.mock.timers.tick(25_000);
+    assert.deepEqual(
+      sent.map((n) => [n.method, n.params.progressToken, n.params.progress]),
+      [
+        ["notifications/progress", 7, 1],
+        ["notifications/progress", 7, 2],
+      ]
+    );
+    call.finish();
+    await result;
+    t.mock.timers.tick(30_000);
+    assert.equal(sent.length, 2);
+  });
+
+  test("sends none when the client didn't ask for progress", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    let notified = 0;
+    const call = pending();
+    const result = withErrorHandling(() => call.done)({} as any, { mcpReq: { notify: async () => void notified++ } } as any);
+    t.mock.timers.tick(30_000);
+    call.finish();
+    await result;
+    assert.equal(notified, 0);
+  });
+
+  test("a notification that can't be sent doesn't fail the tool", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const call = pending();
+    const ctx = { mcpReq: { _meta: { progressToken: "p" }, notify: async () => Promise.reject(new Error("stream closed")) } };
+    const result = withErrorHandling(() => call.done)({} as any, ctx as any);
+    t.mock.timers.tick(20_000);
+    call.finish();
+    assert.deepEqual(await result, { content: [] });
+  });
+});
