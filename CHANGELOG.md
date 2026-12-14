@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- The Docker image runs on Node 26 LTS (was Node 24). The npm package still supports Node 24 and later.
+- MCP TypeScript SDK `2.4.0` → `2.5.0` (`@modelcontextprotocol/server`; `client` for tests). No change in behavior for this server: it returns no `structuredContent` and declares no `x-mcp-header` arguments, the two areas the SDK changed. `form-data` `4.0.6` → `4.0.7`.
+
 ### Fixed
 
 - Release: the MCP Registry step retries for up to 4 minutes while npm doesn't yet show a just-published version to the registry, instead of failing and needing a manual re-run.
