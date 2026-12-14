@@ -12,6 +12,7 @@ import {
 import { withErrorHandling } from "./utils/middlewares";
 import { deletedResponse, requireConfirm } from "./utils/responses";
 import { awaitBulkTask, isTerminalTaskStatus, pollConsumeTask } from "./utils/tasks";
+import { VERSION_TAGS_NOTE } from "./utils/descriptions";
 
 export function registerDocumentVersionTools(
   server: McpServer,
@@ -21,7 +22,7 @@ export function registerDocumentVersionTools(
   server.registerTool(
     "upload_document_version",
     {
-      description: "Add a new file version to an EXISTING document instead of creating a new document — e.g. a corrected scan, a signed copy, or an unlocked PDF. The new file becomes the current version: content, search and downloads follow it, and earlier versions stay listed in the document's `versions` (see get_document). Processing is asynchronous like post_document; set poll=true to wait. To strip a PDF password you don't need to re-upload: use edit_documents_bulk method remove_password with update_document=true.",
+      description: "Add a new file version to an EXISTING document instead of creating a new document — e.g. a corrected scan, a signed copy, or an unlocked PDF. The new file becomes the current version: content, search and downloads follow it, and earlier versions stay listed in the document's `versions` (see get_document). Processing is asynchronous like post_document; set poll=true to wait. To strip a PDF password you don't need to re-upload: use edit_documents_bulk method remove_password with update_document=true." + VERSION_TAGS_NOTE,
       inputSchema: z.object({
         id: z.number().describe("The document to add the version to"),
         file: z.string().describe(FILE_INPUT_DESCRIPTION),
@@ -115,7 +116,7 @@ export function registerDocumentVersionTools(
   server.registerTool(
     "merge_documents_as_versions",
     {
-      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Paperless runs it as a background task; the tool waits for it (up to 60 s) and reports its status.",
+      description: "⚠️ Fold other documents into one document as its versions: each document in merge_documents stops existing as a separate document and becomes a version of root_document_id. Use it when the same paper arrived twice (e.g. a scan and a later emailed copy). Paperless runs it as a background task; the tool waits for it (up to 60 s) and reports its status." + VERSION_TAGS_NOTE,
       inputSchema: z.object({
         root_document_id: z.number().describe("The document that keeps existing and receives the versions"),
         merge_documents: z.array(z.number()).min(1).describe("Documents to turn into versions of the root"),

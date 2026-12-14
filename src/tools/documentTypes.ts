@@ -17,6 +17,7 @@ import {
   nameFilterFields,
   paginationFields,
 } from "./utils/schemas";
+import { DOCUMENT_COUNT_NOTE } from "./utils/descriptions";
 
 export function registerDocumentTypeTools(
   server: McpServer,
@@ -25,7 +26,7 @@ export function registerDocumentTypeTools(
   server.registerTool(
     "list_document_types",
     {
-      description: "List all document types. IMPORTANT: When a user query may refer to a document type or tag, you should fetch all document types and all tags up front (get_filing_options returns both, plus correspondents and storage paths, in one call), cache them for the session, and search locally for matches by name or slug before making further API calls. This reduces redundant requests and handles ambiguity between tags and document types efficiently.",
+      description: "List all document types. IMPORTANT: When a user query may refer to a document type or tag, you should fetch all document types and all tags up front (get_filing_options returns both, plus correspondents and storage paths, in one call), cache them for the session, and search locally for matches by name or slug before making further API calls. This reduces redundant requests and handles ambiguity between tags and document types efficiently." + DOCUMENT_COUNT_NOTE,
       inputSchema: z.object({
         ...paginationFields,
         ...nameFilterFields,

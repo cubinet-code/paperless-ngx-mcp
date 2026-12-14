@@ -6,12 +6,13 @@ import { withErrorHandling } from "./utils/middlewares";
 import { buildQueryString } from "./utils/queryString";
 import { deletedResponse, requireConfirm } from "./utils/responses";
 import { nameFilterFields, paginationFields } from "./utils/schemas";
+import { DOCUMENT_COUNT_NOTE } from "./utils/descriptions";
 
 export function registerCustomFieldTools(server: McpServer, api: PaperlessAPI) {
   server.registerTool(
     "list_custom_fields",
     {
-      description: "List all custom fields. IMPORTANT: When a user query may refer to a custom field, you should fetch all custom fields up front (with a large enough page_size), cache them for the session, and search locally for matches by name before making further API calls. This reduces redundant requests and handles ambiguity efficiently.",
+      description: "List all custom fields. IMPORTANT: When a user query may refer to a custom field, you should fetch all custom fields up front (with a large enough page_size), cache them for the session, and search locally for matches by name before making further API calls. This reduces redundant requests and handles ambiguity efficiently." + DOCUMENT_COUNT_NOTE,
       inputSchema: z.object({
         ...paginationFields,
         ...nameFilterFields,

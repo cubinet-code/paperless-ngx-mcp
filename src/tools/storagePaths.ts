@@ -14,6 +14,7 @@ import {
   nameFilterFields,
   paginationFields,
 } from "./utils/schemas";
+import { DOCUMENT_COUNT_NOTE } from "./utils/descriptions";
 
 export function registerStoragePathTools(
   server: McpServer,
@@ -22,7 +23,7 @@ export function registerStoragePathTools(
   server.registerTool(
     "list_storage_paths",
     {
-      description: "List all storage paths with optional filtering and pagination. Storage paths define where documents are stored on disk.",
+      description: "List all storage paths with optional filtering and pagination. Storage paths define where documents are stored on disk." + DOCUMENT_COUNT_NOTE,
       inputSchema: z.object({
         ...paginationFields,
         ...nameFilterFields,

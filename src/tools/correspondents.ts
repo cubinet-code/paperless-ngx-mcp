@@ -16,6 +16,7 @@ import {
   nameFilterFields,
   paginationFields,
 } from "./utils/schemas";
+import { DOCUMENT_COUNT_NOTE } from "./utils/descriptions";
 
 export function registerCorrespondentTools(
   server: McpServer,
@@ -24,7 +25,7 @@ export function registerCorrespondentTools(
   server.registerTool(
     "list_correspondents",
     {
-      description: "List all correspondents with optional filtering and pagination. Correspondents represent entities that send or receive documents.",
+      description: "List all correspondents with optional filtering and pagination. Correspondents represent entities that send or receive documents." + DOCUMENT_COUNT_NOTE,
       inputSchema: z.object({
         ...paginationFields,
         ...nameFilterFields,

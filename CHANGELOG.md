@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ### Fixed
 
+- The assistant no longer reads a tag's `document_count` as missing permissions. Paperless counts hidden older versions of documents there, which `list_documents` never returns, and an uploaded version gets the inbox tag of its own. `list_tags`, `list_correspondents`, `list_document_types`, `list_storage_paths` and `list_custom_fields` now say so, and `upload_document_version` and `merge_documents_as_versions` explain how to clear the inbox tag from a version (`edit_documents_bulk` method `remove_tag` with the version's id).
 - `edit_documents_bulk` `set_permissions` with `merge: true` no longer looks like it changed an owner it didn't. Paperless sets the owner only on documents without one when merging, and still answers OK. The result now says so, and the `merge` description and the tool description explain it (the tool description wrongly said the owner can't be set here).
 
 ## [3.5.4] — 2026-12-14
