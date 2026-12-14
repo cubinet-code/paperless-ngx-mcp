@@ -20,7 +20,7 @@ import {
   type OutboundActionShape,
 } from "./utils/approvalSummary";
 import { CUSTOM_FIELD_QUERY_DESCRIPTION, CUSTOM_FIELD_VALUE_DESCRIPTION } from "./utils/descriptions";
-import { BULK_SELECTION_FILTER_KEYS, ignoredFilterProblem } from "./utils/bulkFilters";
+import { checkDocumentSelection } from "./utils/bulkFilters";
 import { arrayNotEmpty } from "./utils/empty";
 import {
   DEFAULT_FILE_INPUT_POLICY,
@@ -327,44 +327,7 @@ export function registerDocumentTools(
         ...rest
       } = args;
 
-      if (all) {
-        if (!filters || Object.keys(filters).length === 0) {
-          throw new Error(
-            "all=true needs a non-empty `filters` object — without one the change would apply to every document in Paperless."
-          );
-        }
-        if (documents && documents.length > 0) {
-          throw new Error("Pass either `documents` or `all` + `filters`, not both.");
-        }
-        // Paperless ignores a filter with an empty value, so it would not narrow the selection.
-        const isEmptyValue = (value: unknown) =>
-          value === null || value === undefined || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
-        const empty = Object.entries(filters).find(([, value]) => isEmptyValue(value));
-        if (empty) {
-          throw new Error(`Filter '${empty[0]}' is empty; Paperless would ignore it and change every document.`);
-        }
-        const unsupported = Object.keys(filters).filter(
-          (key) => !BULK_SELECTION_FILTER_KEYS.has(key)
-        );
-        if (unsupported.length > 0) {
-          throw new Error(
-            `Unsupported filter key(s) for all=true: ${unsupported.map((k) => `'${k}'`).join(", ")}. ` +
-              "Paperless ignores keys it doesn't know, which would select every document. " +
-              "Use document filter names such as correspondent__id, tags__id__all, document_type__id, title_content or query."
-          );
-        }
-        for (const [key, value] of Object.entries(filters)) {
-          const problem = ignoredFilterProblem(key, value);
-          if (problem) throw new Error(problem);
-        }
-      } else if (!documents || documents.length === 0) {
-        throw new Error("Pass `documents` (IDs), or `all: true` with `filters`.");
-      }
-      // Bulk selection reads JSON types literally (true, 1 and false are not the strings the filters
-      // parse, and falsy values are dropped), while the preview reads a query string. Send strings in
-      // both so they select the same documents.
-      const selectionFilters =
-        filters && Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, String(value)]));
+      const selectionFilters = checkDocumentSelection({ documents, all, filters });
 
       validateCustomFields(add_custom_fields);
 

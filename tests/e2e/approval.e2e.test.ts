@@ -172,7 +172,7 @@ describe("approval of critical actions (e2e)", () => {
       assert.equal(stored.email!.include_document, false);
     });
 
-    // Through update_workflow: Paperless 3.5.1 answers a PATCH of
+    // Through update_workflow: Paperless (3.5 and 3.6) answers a PATCH of
     // /workflow_actions/<id>/ that carries a webhook or email object with HTTP 500.
     test("sending a masked header back doesn't ask and keeps the stored secret", async () => {
       const current = await harness.api.request<StoredWorkflow>(`/workflows/${webhookWorkflow.id}/`);

@@ -18,7 +18,7 @@ describe("system & task insight tools (e2e)", () => {
 
   test("get_system_status reports the Paperless version", async () => {
     const status = await harness.callTool<{ pngx_version: string; mcp_server: Record<string, string> }>("get_system_status");
-    assert.match(status.pngx_version, /^3\.5\./);
+    assert.match(status.pngx_version, /^3\.6\./);
     assert.deepEqual(status.mcp_server, { version, profile: "full", approval: "ask" });
   });
 

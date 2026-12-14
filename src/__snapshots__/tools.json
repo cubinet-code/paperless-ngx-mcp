@@ -30,6 +30,10 @@
     "destructiveHint": true,
     "openWorldHint": true
   },
+  "create_ocr_template": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  },
   "create_saved_view": {
     "readOnlyHint": false,
     "destructiveHint": false
@@ -95,6 +99,10 @@
     "destructiveHint": true
   },
   "delete_mail_rule": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
+  "delete_ocr_template": {
     "readOnlyHint": false,
     "destructiveHint": true
   },
@@ -188,6 +196,9 @@
   "get_document_metadata": {
     "readOnlyHint": true
   },
+  "get_document_page_image": {
+    "readOnlyHint": true
+  },
   "get_document_preview": {
     "readOnlyHint": true
   },
@@ -211,6 +222,13 @@
   },
   "get_next_asn": {
     "readOnlyHint": true
+  },
+  "get_ocr_template": {
+    "readOnlyHint": true
+  },
+  "get_release_notes": {
+    "readOnlyHint": true,
+    "openWorldHint": true
   },
   "get_saved_view": {
     "readOnlyHint": true
@@ -275,6 +293,9 @@
   "list_mail_rules": {
     "readOnlyHint": true
   },
+  "list_ocr_templates": {
+    "readOnlyHint": true
+  },
   "list_saved_views": {
     "readOnlyHint": true
   },
@@ -328,6 +349,10 @@
     "destructiveHint": false,
     "idempotentHint": true
   },
+  "run_zone_ocr": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  },
   "search_autocomplete": {
     "readOnlyHint": true
   },
@@ -338,6 +363,9 @@
     "readOnlyHint": false,
     "destructiveHint": false,
     "openWorldHint": true
+  },
+  "test_ocr_template_zone": {
+    "readOnlyHint": true
   },
   "test_storage_path": {
     "readOnlyHint": true
@@ -376,6 +404,11 @@
     "readOnlyHint": false,
     "destructiveHint": true,
     "openWorldHint": true
+  },
+  "update_ocr_template": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
   },
   "update_saved_view": {
     "readOnlyHint": false,

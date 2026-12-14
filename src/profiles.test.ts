@@ -82,24 +82,24 @@ describe("tool profiles", () => {
         .sort();
     assert.deepEqual(tier("read"), [
       "download_document", "download_documents_bulk", "get_correspondent", "get_custom_field", "get_document",
-      "get_document_content", "get_document_history", "get_document_metadata", "get_document_preview",
+      "get_document_content", "get_document_history", "get_document_metadata", "get_document_page_image", "get_document_preview",
       "get_document_suggestions", "get_document_thumbnail", "get_document_type", "get_filing_options",
-      "get_mail_account", "get_mail_rule", "get_next_asn", "get_saved_view", "get_share_link",
+      "get_mail_account", "get_mail_rule", "get_next_asn", "get_ocr_template", "get_release_notes", "get_saved_view", "get_share_link",
       "get_share_link_bundle", "get_statistics", "get_storage_path", "get_system_status", "get_tag",
       "get_task_status_counts", "get_task_summary", "get_workflow", "get_workflow_action",
       "get_workflow_trigger", "list_active_tasks", "list_correspondents", "list_custom_fields",
       "list_document_notes", "list_document_share_links", "list_document_types", "list_documents",
-      "list_mail_accounts", "list_mail_rules", "list_saved_views", "list_share_link_bundles",
+      "list_mail_accounts", "list_mail_rules", "list_ocr_templates", "list_saved_views", "list_share_link_bundles",
       "list_share_links", "list_storage_paths", "list_tags", "list_tasks", "list_trash",
       "list_workflow_actions", "list_workflow_triggers", "list_workflows", "search_autocomplete",
-      "search_documents", "test_storage_path",
+      "search_documents", "test_ocr_template_zone", "test_storage_path",
     ]);
     assert.deepEqual(tier("organize"), [
       "acknowledge_tasks", "create_correspondent", "create_custom_field", "create_document_note",
-      "create_document_type", "create_saved_view", "create_storage_path", "create_tag", "edit_documents_bulk",
-      "merge_documents_as_versions", "post_document", "restore_from_trash", "update_correspondent",
+      "create_document_type", "create_ocr_template", "create_saved_view", "create_storage_path", "create_tag", "edit_documents_bulk",
+      "merge_documents_as_versions", "post_document", "restore_from_trash", "run_zone_ocr", "update_correspondent",
       "update_custom_field", "update_document", "update_document_type", "update_document_version",
-      "update_saved_view", "update_storage_path", "update_tag", "upload_document_version",
+      "update_ocr_template", "update_saved_view", "update_storage_path", "update_tag", "upload_document_version",
     ]);
   });
 

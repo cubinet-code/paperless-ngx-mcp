@@ -14,6 +14,7 @@ import { registerStoragePathTools } from "./tools/storagePaths";
 import { registerSystemTools } from "./tools/system";
 import { registerTagTools } from "./tools/tags";
 import { registerMailTools } from "./tools/mail";
+import { registerOcrTemplateTools } from "./tools/ocrTemplates";
 import { registerWorkflowTools } from "./tools/workflows";
 import { DEFAULT_FILE_INPUT_POLICY, FileInputPolicy } from "./tools/utils/fileInput";
 import { version } from "../package.json";
@@ -122,6 +123,7 @@ This server's access profile is "${profile}". ${PROFILE_NOTES[profile]}${
   registerDocumentTypeTools(tools, api);
   registerCustomFieldTools(tools, api);
   registerStoragePathTools(tools, api);
+  registerOcrTemplateTools(tools, api);
   registerSavedViewTools(tools, api);
   registerShareLinkTools(tools, api, gate);
   registerWorkflowTools(tools, api, gate);

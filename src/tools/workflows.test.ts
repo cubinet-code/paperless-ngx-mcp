@@ -300,7 +300,7 @@ describe("update_workflow keeps the settings row it updates", () => {
 });
 
 describe("update_workflow_action refuses webhook and email settings", () => {
-  // Paperless 3.5.1 answers HTTP 500 to a write of /workflow_actions/<id>/ that carries them.
+  // Paperless answers HTTP 500 to a write of /workflow_actions/<id>/ that carries them.
   for (const [field, value] of [["webhook", { url: "https://hooks.example.net/x" }], ["email", { subject: "s", body: "b", to: "a@example.com" }]] as const) {
     test(`a ${field} object is refused up front, pointing to update_workflow`, async () => {
       const { calls, tools } = setup({});

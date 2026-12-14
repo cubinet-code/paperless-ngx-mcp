@@ -1,8 +1,8 @@
 {
   "name": "paperless-ngx-mcp",
   "mcpName": "io.github.cubinet-code/paperless-ngx-mcp",
-  "version": "3.5.4",
-  "description": "Model Context Protocol (MCP) server for Paperless-NGX. Lets AI assistants manage documents and their versions, tags, correspondents, document types, custom fields, saved views, storage paths, workflows, mail accounts and rules, share links and bundles, notes, trash, and tasks via the Paperless-NGX REST API.",
+  "version": "3.6.0",
+  "description": "Model Context Protocol (MCP) server for Paperless-NGX. Lets AI assistants manage documents and their versions, tags, correspondents, document types, custom fields, saved views, storage paths, OCR templates, workflows, mail accounts and rules, share links and bundles, notes, trash, and tasks via the Paperless-NGX REST API.",
   "main": "build/index.js",
   "bin": {
     "paperless-ngx-mcp": "build/index.js"

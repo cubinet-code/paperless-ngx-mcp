@@ -12,6 +12,7 @@ import { registerStoragePathTools } from "../../src/tools/storagePaths";
 import { registerSystemTools } from "../../src/tools/system";
 import { registerTagTools } from "../../src/tools/tags";
 import { registerMailTools } from "../../src/tools/mail";
+import { registerOcrTemplateTools } from "../../src/tools/ocrTemplates";
 import { registerWorkflowTools } from "../../src/tools/workflows";
 import { version } from "../../package.json";
 import type { ApprovalGate } from "../../src/approval";
@@ -70,6 +71,7 @@ export function createHarness(
   registerDocumentTypeTools(server, api);
   registerCustomFieldTools(server, api);
   registerStoragePathTools(server, api);
+  registerOcrTemplateTools(server, api);
   registerSavedViewTools(server, api);
   registerShareLinkTools(server, api, approval);
   registerWorkflowTools(server, api, approval);

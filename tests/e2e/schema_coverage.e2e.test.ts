@@ -103,6 +103,20 @@ const WRAPPED = new Set<string>([
   "DELETE /api/share_link_bundles/{id}/",
   "POST /api/share_link_bundles/{id}/rebuild/",
 
+  // ocr_templates (Paperless 3.6)
+  "GET /api/ocr_templates/",
+  "POST /api/ocr_templates/",
+  "GET /api/ocr_templates/{id}/",
+  "PATCH /api/ocr_templates/{id}/",
+  "DELETE /api/ocr_templates/{id}/",
+  "POST /api/ocr_templates/test-zone/",
+  "GET /api/ocr_templates/document-page-image/{doc_id}/{page}/",
+  "POST /api/documents/{id}/run-zone-ocr/",
+  "POST /api/documents/run_zone_ocr/",
+
+  // release_notes
+  "GET /api/release_notes/",
+
   // statistics
   "GET /api/statistics/",
 
@@ -187,6 +201,7 @@ const SKIPPED: Record<string, SkipEntry> = {
   "PUT /api/workflows/{id}/": { reason: "PATCH-only by design" },
   "PUT /api/mail_accounts/{id}/": { reason: "PATCH-only by design" },
   "PUT /api/mail_rules/{id}/": { reason: "PATCH-only by design" },
+  "PUT /api/ocr_templates/{id}/": { reason: "PATCH-only by design" },
 
   // Server / admin endpoints, not user-facing for an MCP agent.
   "GET /api/config/": { reason: "server-level config admin" },

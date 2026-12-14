@@ -2,11 +2,21 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.6.0] — 2026-12-14
+
+Targets Paperless-ngx 3.6 (tested against 3.6.0), and adds tools for its new OCR templates. For Paperless 3.5, stay on `paperless-ngx-mcp@3.5.4`.
 
 ### Added
 
+- OCR templates (new in Paperless 3.6): `list_ocr_templates`, `get_ocr_template`, `create_ocr_template`, `update_ocr_template` and `delete_ocr_template`. A template reads fixed areas ("zones") of documents that share a layout and writes them to a custom field, the title, the archive serial number or the created date.
+- `get_document_page_image` returns a page as the image zones are drawn on, with its size in pixels. `test_ocr_template_zone` tries a zone on a document without changing it.
+- `run_zone_ocr` runs OCR templates on existing documents: one document (optionally a given file version), a list of IDs, or `all: true` with filters. The filters are checked the same way as in `edit_documents_bulk`. It is part of the `organize` profile, and it adds the verb `run_*` to the permission allowlist table.
+- `get_release_notes`: the Paperless release notes and the running version.
 - `list_documents` filters by owner: `owner` (user ID) and `has_owner` (`false` = documents without an owner).
+
+### Changed
+
+- Targets Paperless-ngx 3.6. The end-to-end suite runs against 3.6.0. The API that 3.5 already had is unchanged in 3.6, so every existing tool works as before.
 
 ### Fixed
 

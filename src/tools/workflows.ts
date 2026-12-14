@@ -384,7 +384,7 @@ export function registerWorkflowTools(
   server.registerTool(
     "update_workflow_action",
     {
-      description: "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. It can't change webhook or email settings (Paperless 3.5.1 answers HTTP 500 to that): use update_workflow with the complete actions list from get_workflow for those, and for anything else that changes the actions of a whole workflow.",
+      description: "Update fields on ONE workflow action (PATCH — only fields you supply are changed). Use get_workflow_action first to see its current shape. It can't change webhook or email settings (Paperless answers HTTP 500 to that): use update_workflow with the complete actions list from get_workflow for those, and for anything else that changes the actions of a whole workflow.",
       inputSchema: z.object({
         id: z.number(),
         type: workflowActionType.optional(),
@@ -398,7 +398,7 @@ export function registerWorkflowTools(
       for (const field of ["webhook", "email"] as const) {
         if (data[field]) {
           throw new Error(
-            `update_workflow_action can't change an action's ${field} settings: Paperless 3.5.1 answers HTTP 500 to that. Use update_workflow with the complete actions list from get_workflow (the settings keep their id).`
+            `update_workflow_action can't change an action's ${field} settings: Paperless answers HTTP 500 to that. Use update_workflow with the complete actions list from get_workflow (the settings keep their id).`
           );
         }
       }

@@ -12,14 +12,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for [Paperle
 ## Why this one?
 
 - **Complete, and it stays that way.** A CI test checks every endpoint in Paperless's `/api/schema/` against the tools here and fails when upstream adds one that is neither wrapped nor deliberately skipped.
-- **Tested against real Paperless.** The end-to-end suite runs the tools against a live Paperless-ngx 3.5.1 container, not mocks.
+- **Tested against real Paperless.** The end-to-end suite runs the tools against a live Paperless-ngx 3.6.0 container, not mocks.
 - **Asks before it breaks things.** Actions that send data out of Paperless or destroy or hand over many documents at once (emailing, public share links, mail logins and login tests, mail rules that delete or move mail, workflows that email, call webhooks, trash documents or change permissions, bulk deletes, emptying the trash) [ask you in a prompt](#security) first; every `delete_*` tool, `empty_trash`, `merge_documents_as_versions` and bulk `delete` require `confirm: true`; optional access profiles limit what the assistant can do at all; bulk edits across "all matching documents" refuse filters Paperless would silently ignore; and the [`triage_inbox`](#triage_inbox) prompt proposes changes and waits for your go-ahead before writing anything.
 - **Easy to allowlist.** Verb-first tool names (`list_*`, `get_*`, `delete_*`, …) group into [one permission wildcard each](#tool-naming-convention-for-permission-allowlists).
 - **Install it your way:** `npx`, a Docker image, a one-click Claude Desktop extension, or the official MCP Registry.
 
 ## Compatibility
 
-Targets **Paperless-ngx 3.5** (tested against 3.5.1). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.2.1` for Paperless 3.2–3.4 and `paperless-ngx-mcp@3.1.1` for Paperless 2.x–3.1. The package's major.minor tracks the Paperless-ngx major.minor it targets (3.5.x targets Paperless 3.5); there are no `1.x` or `2.x` releases.
+Targets **Paperless-ngx 3.6** (tested against 3.6.0). Older Paperless versions are not supported — use `paperless-ngx-mcp@3.5.4` for Paperless 3.5, `paperless-ngx-mcp@3.2.1` for Paperless 3.2–3.4 and `paperless-ngx-mcp@3.1.1` for Paperless 2.x–3.1. The package's major.minor tracks the Paperless-ngx major.minor it targets (3.6.x targets Paperless 3.6); there are no `1.x` or `2.x` releases.
 
 ## Quick Start
 
@@ -182,7 +182,7 @@ Why: a document can contain text that tries to steer the assistant (prompt injec
 | Profile | What the assistant can do |
 |---|---|
 | `full` (default) | Everything. |
-| `organize` | Read, plus everyday filing: tags, correspondents, document types, custom fields, storage paths, saved views, notes, uploads, document versions, restoring from trash. `edit_documents_bulk` is limited to the filing methods (`set_correspondent`, `set_document_type`, `set_storage_path`, `add_tag`, `remove_tag`, `modify_tags`, `modify_custom_fields`, `rotate`, `reprocess` without remote OCR) and `update_document` can't change an owner. No emailing, share links, workflows, mail accounts or rules, deleting, merging, splitting or permission changes. |
+| `organize` | Read, plus everyday filing: tags, correspondents, document types, custom fields, storage paths, OCR templates and running them (`run_zone_ocr`), saved views, notes, uploads, document versions, restoring from trash. `edit_documents_bulk` is limited to the filing methods (`set_correspondent`, `set_document_type`, `set_storage_path`, `add_tag`, `remove_tag`, `modify_tags`, `modify_custom_fields`, `rotate`, `reprocess` without remote OCR) and `update_document` can't change an owner. No emailing, share links, workflows, mail accounts or rules, deleting, merging, splitting or permission changes. |
 | `read` | Look things up only; nothing can be changed. Existing share-link slugs are still visible to `list_*` / `get_*` share-link tools, and they work as public links: treat them as readable secrets. |
 
 A tool the profile excludes is not registered. If the assistant needs something the profile excludes, it is told to say so, and the refusal names the setting that allows it.
@@ -228,7 +228,7 @@ Mail follows the same idea: a mail account with unencrypted IMAP (`imap_security
 
 ## Available Tools
 
-The server registers tools across twelve domains.
+The server registers tools across thirteen domains.
 
 ### Documents
 `list_documents`, `get_document`, `get_document_content`, `search_documents`, `download_document`, `download_documents_bulk`, `get_document_thumbnail`, `get_document_preview`, `get_document_history`, `get_document_metadata`, `update_document`, `post_document`, `email_document`, `edit_documents_bulk`, `delete_document`, `search_autocomplete`, `get_document_suggestions`, `get_document_ai_suggestions`, `get_next_asn`, `upload_document_version`, `update_document_version`, `delete_document_version`, `merge_documents_as_versions`
@@ -248,6 +248,9 @@ The server registers tools across twelve domains.
 ### Storage Paths
 `list_storage_paths`, `get_storage_path`, `create_storage_path`, `update_storage_path`, `delete_storage_path`, `test_storage_path`
 
+### OCR Templates
+`list_ocr_templates`, `get_ocr_template`, `create_ocr_template`, `update_ocr_template`, `delete_ocr_template`, `test_ocr_template_zone`, `get_document_page_image`, `run_zone_ocr`
+
 ### Saved Views
 `list_saved_views`, `get_saved_view`, `create_saved_view`, `update_saved_view`, `delete_saved_view`
 
@@ -261,7 +264,7 @@ The server registers tools across twelve domains.
 `list_mail_accounts`, `get_mail_account`, `create_mail_account`, `update_mail_account`, `delete_mail_account`, `test_mail_account`, `process_mail_account`, `list_mail_rules`, `get_mail_rule`, `create_mail_rule`, `update_mail_rule`, `delete_mail_rule`
 
 ### System / Notes / Trash / Tasks
-`get_statistics`, `get_system_status`, `get_filing_options`, `list_document_notes`, `create_document_note`, `delete_document_note`, `list_trash`, `restore_from_trash`, `empty_trash`, `list_tasks`, `list_active_tasks`, `get_task_status_counts`, `get_task_summary`, `acknowledge_tasks`
+`get_statistics`, `get_system_status`, `get_release_notes`, `get_filing_options`, `list_document_notes`, `create_document_note`, `delete_document_note`, `list_trash`, `restore_from_trash`, `empty_trash`, `list_tasks`, `list_active_tasks`, `get_task_status_counts`, `get_task_summary`, `acknowledge_tasks`
 
 ### Tool naming convention (for permission allowlists)
 
@@ -277,13 +280,14 @@ Tool names are **verb-first**, so wildcard-based permission rules group cleanly 
 | `mcp__paperless__update_*` | Per-item PATCH updates |
 | `mcp__paperless__edit_*_bulk` | All bulk-edit operations across entity types |
 | `mcp__paperless__delete_*` | ⚠️ Destructive — system-wide deletes |
-| `mcp__paperless__test_*` | Dry-run checks: `test_storage_path`, `test_mail_account` |
+| `mcp__paperless__test_*` | Dry-run checks: `test_storage_path`, `test_mail_account`, `test_ocr_template_zone` |
 | `mcp__paperless__upload_*` | `upload_document_version` |
 | `mcp__paperless__rebuild_*` | `rebuild_share_link_bundle` |
 | `mcp__paperless__merge_*` | ⚠️ `merge_documents_as_versions` — merged documents stop existing on their own |
 | `mcp__paperless__process_*` | `process_mail_account` — fetches mail now and runs its rules (which may delete or move mail on the server) |
+| `mcp__paperless__run_*` | `run_zone_ocr` — runs OCR templates on documents and overwrites the fields they fill |
 
-A read-only allowlist is therefore: `list_*`, `get_*`, `search_*`, `download_*`, `test_*`. Write access without destructive operations: add `create_*`, `update_*`, `edit_*_bulk`, `upload_*`, `rebuild_*`, `post_document`, `email_document`, `restore_from_trash`, `acknowledge_tasks`. `delete_*`, `merge_*`, `process_*` and `empty_trash` should require explicit user approval.
+A read-only allowlist is therefore: `list_*`, `get_*`, `search_*`, `download_*`, `test_*`. Write access without destructive operations: add `create_*`, `update_*`, `edit_*_bulk`, `upload_*`, `rebuild_*`, `post_document`, `email_document`, `restore_from_trash`, `acknowledge_tasks`. `run_*` overwrites document fields like a bulk edit; allow it where you allow `edit_*_bulk`. `delete_*`, `merge_*`, `process_*` and `empty_trash` should require explicit user approval.
 
 ## Prompts
 
@@ -350,8 +354,17 @@ A workflow — its triggers plus the actions they run — is what Paperless exec
 - Action types: 1 assignment, 2 removal, 3 email, 4 webhook, 5 password removal, 6 move to trash, 7 remote OCR, 8 apply AI suggestions. Remote OCR needs a consumption-started trigger; AI suggestions need a trigger other than consumption-started.
 - `update_workflow` changes only what you pass — but a `triggers` or `actions` list **replaces** the whole list: entries with an `id` are updated, entries without one are created, and omitted ones are deleted. `get_workflow` output can be edited and sent straight back.
 - PDF passwords of password-removal actions are always returned masked (`**********`). Sending the masked list back keeps the stored passwords; a new action needs the real ones.
-- Webhook header and parameter values are masked the same way and a masked value sent back keeps the stored one. `update_workflow_action` can't change an email or webhook action's settings (Paperless 3.5.1 answers 500); use `update_workflow` with the action as `get_workflow` returns it, settings `id` included. Actions that email or call webhooks ask for [approval](#approval-prompts).
+- Webhook header and parameter values are masked the same way and a masked value sent back keeps the stored one. `update_workflow_action` can't change an email or webhook action's settings (Paperless answers HTTP 500); use `update_workflow` with the action as `get_workflow` returns it, settings `id` included. Actions that email or call webhooks ask for [approval](#approval-prompts).
 - Which filters a trigger checks depends on its type: `sources`, `filter_path` and `filter_mailrule` only work on consumption-started triggers (type 1); tag/correspondent/type/storage-path filters, `filter_custom_field_query` and content matching only on added/updated/scheduled (types 2–4); `filter_filename` on every type.
+
+#### OCR templates
+
+New in Paperless 3.6: a template reads fixed areas ("zones") of documents that share a layout and writes the text to a custom field, the title, the archive serial number or the created date. The assistant can set one up end to end:
+
+1. `get_document_page_image` shows a page of a sample document together with its pixel size. That size becomes the template's `source_width` and `source_height`.
+2. `test_ocr_template_zone` OCRs a candidate zone and returns the text and the transformed value. It changes nothing.
+3. `create_ocr_template` saves the template. With `update_ocr_template`, `zones` replaces the whole list.
+4. `run_zone_ocr` runs templates on existing documents: one document (optionally a given file `version`), a list, or `all: true` with filters, the same as `edit_documents_bulk`. It overwrites the fields it fills. New documents get matching templates applied automatically.
 
 #### Document versions
 
@@ -494,7 +507,7 @@ npm run test:e2e       # run the e2e suite against it
 npm run test:e2e:down  # tear down and remove volumes
 ```
 
-Runs against `ghcr.io/paperless-ngx/paperless-ngx:3.5.1`.
+Runs against `ghcr.io/paperless-ngx/paperless-ngx:3.6.0`.
 
 Built with:
 - [MCP TypeScript SDK v2](https://github.com/modelcontextprotocol/typescript-sdk) (`@modelcontextprotocol/server`, `/node`, `/express`) — MCP server
