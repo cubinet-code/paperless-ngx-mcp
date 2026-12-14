@@ -2,7 +2,9 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.5.4] — 2026-12-14
+
+Maintenance release: MCP SDK 2.5.0 and the Docker image on Node 26 LTS, no change in behavior.
 
 ### Changed
 
