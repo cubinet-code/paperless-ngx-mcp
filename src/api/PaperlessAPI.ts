@@ -170,17 +170,22 @@ export class PaperlessAPI {
       );
     }
 
-    const response = await client.post<string>(
-      `${this.baseUrl}/api/documents/post_document/`,
-      formData,
-      {
-        headers: {
-          Authorization: `Token ${this.token}`,
-          ...formData.getHeaders(),
-        },
-      }
-    );
-    return response.data;
+    const path = "/documents/post_document/";
+    try {
+      const response = await client.post<string>(
+        `${this.baseUrl}/api${path}`,
+        formData,
+        {
+          headers: {
+            Authorization: `Token ${this.token}`,
+            ...formData.getHeaders(),
+          },
+        }
+      );
+      return response.data;
+    } catch (error: unknown) {
+      throw this.toError(error, "POST", path);
+    }
   }
 
   async uploadDocumentVersion(

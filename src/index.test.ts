@@ -92,3 +92,13 @@ describe("startup: cleartext Paperless URLs", { concurrency: true }, () => {
     assert.ok(stderr.includes(refusal("paperless.example.com")), stderr);
   });
 });
+
+describe("startup: PAPERLESS_MCP_PUBLIC_URL", { concurrency: true }, () => {
+  for (const url of ["mcp.example.com/mcp", "ftp://example.com/mcp", "https://user:pw@example.com/mcp", "https://example.com/mcp?x=1"]) {
+    test(`${url} is refused`, async () => {
+      const { code, stderr } = await start({ PAPERLESS_URL: "https://paperless.example", PAPERLESS_MCP_PUBLIC_URL: url }, ["--http"]);
+      assert.equal(code, 1);
+      assert.match(stderr, /PAPERLESS_MCP_PUBLIC_URL/);
+    });
+  }
+});

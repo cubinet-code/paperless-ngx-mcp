@@ -24,6 +24,7 @@ const {
     insecureNoAuth,
     allowInsecureHttp,
     publicUrl,
+    mcpPublicUrl,
     fileRoot,
     approval,
     profile,
@@ -42,6 +43,7 @@ const {
     insecureNoAuth: { type: "boolean", default: false },
     allowInsecureHttp: { type: "boolean", default: false },
     publicUrl: { type: "string", default: "" },
+    mcpPublicUrl: { type: "string" },
     fileRoot: { type: "string" },
     approval: { type: "string" },
     profile: { type: "string" },
@@ -143,6 +145,18 @@ function checkedFileRoot(dir: string): string {
   return resolved;
 }
 
+/** The URL clients use for this server's `/mcp`, if the operator set one. */
+function checkedMcpPublicUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (!url || !/^https?:$/.test(url.protocol) || url.search || url.hash || url.username || url.password) {
+    fail(
+      `PAPERLESS_MCP_PUBLIC_URL / --mcpPublicUrl must be the http(s) URL clients use for this server, e.g. https://example.com/mcp, not '${value}'.`
+    );
+  }
+  return url!.href;
+}
+
 function startHttp() {
   const loopbackBind = LOOPBACK_BINDS.has(resolvedHost);
   const extraHosts = list(allowedHosts || process.env.PAPERLESS_MCP_ALLOWED_HOSTS);
@@ -174,7 +188,7 @@ function startHttp() {
     auth = { verify: paperlessTokenVerifier(resolvedBaseUrl!) };
   }
   if (resolvedFileRoot) {
-    console.error("Note: PAPERLESS_FILE_ROOT / --fileRoot is ignored in HTTP mode: clients must send files as base64.");
+    console.error("Note: PAPERLESS_FILE_ROOT / --fileRoot is ignored in HTTP mode: clients send files through one-time upload links or as base64.");
   }
 
   const hosts = [...LOOPBACK_NAMES, ...extraHosts];
@@ -188,6 +202,7 @@ function startHttp() {
   const { app, shutdown } = createHttpApp({
     baseUrl: resolvedBaseUrl!,
     publicUrl: resolvedPublicUrl,
+    mcpPublicUrl: checkedMcpPublicUrl(mcpPublicUrl || process.env.PAPERLESS_MCP_PUBLIC_URL),
     allowedHosts: hosts,
     allowedOrigins: origins,
     auth,

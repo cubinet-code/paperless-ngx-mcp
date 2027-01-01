@@ -120,13 +120,26 @@ docker run -d -p 127.0.0.1:3000:3000 \
 | `PAPERLESS_ALLOW_INSECURE_HTTP` | no | `true` allows a `PAPERLESS_URL` that starts with `http://` to a host that may be public (see [Plain `http://` Paperless URLs](#plain-http-paperless-urls)); without it the server refuses to start for such a host. Private-network hosts work without it, with a warning that this setting hides. Flag: `--allowInsecureHttp`. Claude Desktop: the extension's **Allow insecure HTTP** setting. |
 | `PAPERLESS_MCP_HOST` | no | HTTP only: address to listen on. Default `127.0.0.1`. |
 | `PAPERLESS_MCP_ALLOWED_HOSTS` | no | HTTP only: extra host names clients may use (comma-separated), e.g. your `*.ts.net` name. Loopback names are always allowed. |
+| `PAPERLESS_MCP_PUBLIC_URL` | no | HTTP only: the URL clients use for this server, e.g. `https://example.com/paperless/mcp`. Used for [upload links](#uploading-files). Only needed behind a proxy that changes the path or the `Host` header, or that serves HTTPS without sending `X-Forwarded-Proto`. Flag: `--mcpPublicUrl`. |
 | `PAPERLESS_MCP_ALLOWED_ORIGINS` | no | HTTP only: extra browser origins (host names) allowed to call the server. Requests without an `Origin` header, which is what MCP clients send, are not affected. |
 
-CLI flags (`--baseUrl`, `--publicUrl`, `--fileRoot`, `--approval`, `--profile`, `--allowInsecureHttp`, `--http`, `--port`, `--host`, `--allowedHosts`, `--allowedOrigins`) take precedence over environment variables. `--token` still works but shows up in process listings; prefer `PAPERLESS_API_KEY`.
+CLI flags (`--baseUrl`, `--publicUrl`, `--fileRoot`, `--approval`, `--profile`, `--allowInsecureHttp`, `--http`, `--port`, `--host`, `--allowedHosts`, `--allowedOrigins`, `--mcpPublicUrl`) take precedence over environment variables. `--token` still works but shows up in process listings; prefer `PAPERLESS_API_KEY`.
 
 #### Uploading files
 
 `post_document` and `upload_document_version` take the file as base64. In stdio mode they can also read a file from disk by absolute path, but only inside the folder set with `PAPERLESS_FILE_ROOT` (in Claude Desktop: the extension's **File folder** setting). Paths outside it, symlinks that lead out of it, hard-linked files and anything that isn't a regular file are refused; files are limited to 100 MiB. A `file` value that starts with `/` is read as a path, except base64 JPEGs, which start with `/9j/`. Content that happens to start with `/` (UTF-16 text with a byte-order mark, for example) must be sent as a file path or re-encoded. In HTTP mode paths are always refused: a remote client must not name files on the server.
+
+**Over HTTP, use upload links.** A model can't realistically write out a normal PDF as base64. When `post_document` or `upload_document_version` is called over HTTP without `file`, it returns a one-time link and a ready-made command, and the assistant (or you) sends the file there directly:
+
+```bash
+curl --fail-with-body --retry 5 -T "invoice.pdf" "https://mcp.example.com/mcp/uploads/<id>"
+```
+
+- The response is the tool's normal result: the task id, or the finished document with `poll: true`.
+- The title, tags and other metadata are fixed by the tool call. The upload runs with the Paperless token that made the call.
+- The link is the credential, so no token is needed to use it. It works once and expires after 10 minutes. Each token can have 20 unused links. Links live in the server's memory: a restart drops them, and with several replicas the upload must reach the one that made the link.
+- Files can be up to 100 MiB. Uploads in progress share 100 MiB of memory; past that the server answers `503` and the link stays valid, which `--retry` handles. The server needs up to about 250 MB of memory then, so give a container 384 MiB, and check that your proxy allows bodies that large.
+- The assistant must be able to run commands where the file is, as Claude Code and Codex can. Chat-only clients can still send small files as base64.
 
 ### Example Usage
 
@@ -384,7 +397,7 @@ Upload a new document.
 
 Parameters: `file`, `filename`, plus optional `title`, `created`, `correspondent`, `document_type`, `storage_path`, `tags`, `archive_serial_number`, `custom_fields`, `poll`, `poll_timeout_seconds`.
 
-`file` accepts **base64-encoded contents** (the universal method — works for any deployment, since the bytes travel over the wire) or an **absolute file path** that the server reads from its own filesystem. Paths work only in stdio mode and only inside the folder set by `PAPERLESS_FILE_ROOT` (see [Uploading files](#uploading-files)); over HTTP, use base64.
+`file` accepts **base64-encoded contents** (the universal method — works for any deployment, since the bytes travel over the wire) or an **absolute file path** that the server reads from its own filesystem. Paths work only in stdio mode and only inside the folder set by `PAPERLESS_FILE_ROOT` (see [Uploading files](#uploading-files)). Over HTTP, leave `file` out to get a one-time upload link.
 
 Upload is asynchronous. By default the tool returns a task UUID (track it with `list_tasks`). Set `poll: true` to wait for the consumer to finish and get the result in one call — the new `document_id` on success, or the consumer error on failure. `poll_timeout_seconds` (default 30, max 300) caps the wait; raise it for large scans where OCR is slow.
 
@@ -427,7 +440,7 @@ PAPERLESS_URL=https://paperless.example.com npx -y paperless-ngx-mcp --http --po
 - **Every request is authenticated with the caller's own Paperless token:** `Authorization: Bearer <paperless-token>` (Paperless's `Token <…>` scheme works too). The server checks it with Paperless and then acts as that user, so Paperless permissions apply per client. Without a valid token the answer is `401`. Use a dedicated Paperless user with only the permissions your agents need.
 - **No server-wide token.** Setting `PAPERLESS_API_KEY` or `--token` together with `--http` stops the server at startup. For a quick local test without authentication, `--insecureNoAuth` uses `PAPERLESS_API_KEY` for every request; it only works on a loopback address, refuses `--allowedHosts` / `--allowedOrigins`, and must never sit behind a proxy such as `tailscale serve`.
 - **Private by default.** The server listens on `127.0.0.1` (`--host` changes it) and only accepts loopback `Host` headers, which blocks DNS-rebinding attacks from web pages. Add the names your clients use with `--allowedHosts`. Requests carrying a foreign browser `Origin` are refused.
-- **Sessions only where approval prompts need them.** Sessions are kept for 2025-era clients so approval prompts work: their `initialize` gets an `Mcp-Session-Id`, bound to the token that opened it, and `GET` / `DELETE /mcp` work within it. Idle sessions end after 30 minutes; each token keeps at most 10 and the server at most 100, the oldest idle session giving way. A session busy with a call (for example one waiting on an approval prompt) is never ended for being idle or for the server-wide cap; when every session is busy, a new one is refused with `503`. When all of one token's sessions are busy, that token's oldest busy session gives way to its new one. An open `GET` stream alone doesn't make a session busy. 2026-era clients are served statelessly, and so are 2025-era requests sent without a session that don't start one, but approval prompts need a session. Request bodies are limited to 4 MiB, which also limits base64 uploads over HTTP to about 3 MB.
+- **Sessions only where approval prompts need them.** Sessions are kept for 2025-era clients so approval prompts work: their `initialize` gets an `Mcp-Session-Id`, bound to the token that opened it, and `GET` / `DELETE /mcp` work within it. Idle sessions end after 30 minutes; each token keeps at most 10 and the server at most 100, the oldest idle session giving way. A session busy with a call (for example one waiting on an approval prompt) is never ended for being idle or for the server-wide cap; when every session is busy, a new one is refused with `503`. When all of one token's sessions are busy, that token's oldest busy session gives way to its new one. An open `GET` stream alone doesn't make a session busy. 2026-era clients are served statelessly, and so are 2025-era requests sent without a session that don't start one, but approval prompts need a session. Request bodies are limited to 4 MiB, which also limits base64 uploads over HTTP to about 3 MB; [upload links](#uploading-files) take files up to 100 MiB.
 - The legacy SSE transport (`GET /sse` + `POST /messages`) was removed in 3.5.1. Clients must use Streamable HTTP at `/mcp`.
 
 #### Remote access over Tailscale

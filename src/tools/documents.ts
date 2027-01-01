@@ -24,10 +24,10 @@ import { checkDocumentSelection } from "./utils/bulkFilters";
 import { arrayNotEmpty } from "./utils/empty";
 import {
   DEFAULT_FILE_INPUT_POLICY,
-  FILE_INPUT_DESCRIPTION,
+  fileInputField,
   FileInputPolicy,
   fileRootOf,
-  readFileInput,
+  uploadFile,
 } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { validateCustomFields } from "./utils/monetary";
@@ -473,7 +473,7 @@ export function registerDocumentTools(
     {
       description: "Upload a new document file (PDF, image, etc.) to Paperless-NGX with optional metadata. Upload is asynchronous: by default returns a task UUID (use list_tasks to track consumer progress) — the actual document ID is assigned only after the consumer has processed the file. Set poll=true to wait for the consumer to finish and return the final result (the new document_id on success, or the consumer error on failure) in a single call. Optional metadata: title, created (date), correspondent, document_type, storage_path, tags, archive_serial_number, custom_fields.",
       inputSchema: z.object({
-        file: z.string().describe(FILE_INPUT_DESCRIPTION),
+        file: fileInputField(fileInput),
         filename: z.string().describe("Original filename including extension (e.g. 'invoice.pdf')"),
         title: z.string().optional(),
         created: z.string().optional(),
@@ -501,33 +501,28 @@ export function registerDocumentTools(
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
-      const { file, filename, poll, poll_timeout_seconds, ...metadata } = args;
-      const document = await readFileInput(file, fileInput);
-
+    withErrorHandling((args, ctx) => uploadFile(args.file, fileInput, ctx, async (document) => {
+      const { file: _file, filename, poll, poll_timeout_seconds, ...metadata } = args;
       const cleanedMetadata = Object.fromEntries(
         Object.entries(metadata).filter(([, v]) => v !== undefined)
       );
       const response = await api.postDocument(document, filename, cleanedMetadata);
-      const jsonResult = (obj: unknown) => ({
-        content: [{ type: "text" as const, text: JSON.stringify(obj) }],
-      });
 
       // A purely-numeric response is a document id (sync path); nothing to poll.
       const taskUuid =
         typeof response === "string" ? response.replace(/"/g, "").trim() : "";
       if (/^\d+$/.test(taskUuid)) {
-        return jsonResult({ id: Number(taskUuid) });
+        return JSON.stringify({ id: Number(taskUuid) });
       }
       if (!poll || !taskUuid) {
-        return jsonResult({ status: response });
+        return JSON.stringify({ status: response });
       }
 
       const timeoutMs = (poll_timeout_seconds ?? 30) * 1000;
       const task = await pollConsumeTask(api, taskUuid, timeoutMs);
 
       if (!task || !isTerminalTaskStatus(task.status)) {
-        return jsonResult({
+        return JSON.stringify({
           task_id: taskUuid,
           status: task?.status ?? "pending",
           timed_out: true,
@@ -535,7 +530,7 @@ export function registerDocumentTools(
         });
       }
       if (task.status === "success") {
-        return jsonResult({
+        return JSON.stringify({
           task_id: taskUuid,
           status: task.status,
           document_id: task.related_document_ids?.[0],
@@ -543,12 +538,12 @@ export function registerDocumentTools(
         });
       }
       // failure / revoked
-      return jsonResult({
+      return JSON.stringify({
         task_id: taskUuid,
         status: task.status,
         result: task.result_data,
       });
-    }, { fileRoot: fileRootOf(fileInput) })
+    }), { fileRoot: fileRootOf(fileInput) })
   );
 
   server.registerTool(

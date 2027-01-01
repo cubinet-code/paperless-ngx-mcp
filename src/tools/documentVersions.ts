@@ -4,10 +4,10 @@ import { PaperlessAPI } from "../api/PaperlessAPI";
 import { Annotations } from "./utils/annotations";
 import {
   DEFAULT_FILE_INPUT_POLICY,
-  FILE_INPUT_DESCRIPTION,
+  fileInputField,
   FileInputPolicy,
   fileRootOf,
-  readFileInput,
+  uploadFile,
 } from "./utils/fileInput";
 import { withErrorHandling } from "./utils/middlewares";
 import { deletedResponse, requireConfirm } from "./utils/responses";
@@ -25,7 +25,7 @@ export function registerDocumentVersionTools(
       description: "Add a new file version to an EXISTING document instead of creating a new document — e.g. a corrected scan, a signed copy, or an unlocked PDF. The new file becomes the current version: content, search and downloads follow it, and earlier versions stay listed in the document's `versions` (see get_document). Processing is asynchronous like post_document; set poll=true to wait. To strip a PDF password you don't need to re-upload: use edit_documents_bulk method remove_password with update_document=true." + VERSION_TAGS_NOTE,
       inputSchema: z.object({
         id: z.number().describe("The document to add the version to"),
-        file: z.string().describe(FILE_INPUT_DESCRIPTION),
+        file: fileInputField(fileInput),
         filename: z.string().describe("Filename including extension, e.g. 'contract-signed.pdf'"),
         version_label: z.string().optional().describe("Short label shown in the versions list, e.g. 'signed'"),
         poll: z.boolean().optional().describe("Wait for processing to finish (default false)"),
@@ -33,8 +33,7 @@ export function registerDocumentVersionTools(
       }),
       annotations: Annotations.CREATE,
     },
-    withErrorHandling(async (args) => {
-      const document = await readFileInput(args.file, fileInput);
+    withErrorHandling((args, ctx) => uploadFile(args.file, fileInput, ctx, async (document) => {
       const response = await api.uploadDocumentVersion(
         args.id,
         document,
@@ -42,15 +41,12 @@ export function registerDocumentVersionTools(
         args.version_label
       );
       const taskUuid = response.replace(/"/g, "").trim();
-      const json = (obj: unknown) => ({
-        content: [{ type: "text" as const, text: JSON.stringify(obj) }],
-      });
-      if (!args.poll) return json({ task_id: taskUuid });
+      if (!args.poll) return JSON.stringify({ task_id: taskUuid });
 
       const timeoutMs = (args.poll_timeout_seconds ?? 30) * 1000;
       const task = await pollConsumeTask(api, taskUuid, timeoutMs);
       if (!task || !isTerminalTaskStatus(task.status)) {
-        return json({
+        return JSON.stringify({
           task_id: taskUuid,
           status: task?.status ?? "pending",
           timed_out: true,
@@ -60,15 +56,15 @@ export function registerDocumentVersionTools(
       if (task.status === "success") {
         // Paperless's task result names the new version `document_id`.
         const versionId = (task.result_data as { document_id?: number } | null)?.document_id;
-        return json({
+        return JSON.stringify({
           task_id: taskUuid,
           status: task.status,
           document_id: args.id,
           version_id: versionId,
         });
       }
-      return json({ task_id: taskUuid, status: task.status, result: task.result_data });
-    }, { fileRoot: fileRootOf(fileInput) })
+      return JSON.stringify({ task_id: taskUuid, status: task.status, result: task.result_data });
+    }), { fileRoot: fileRootOf(fileInput) })
   );
 
   server.registerTool(

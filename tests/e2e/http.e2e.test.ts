@@ -2,12 +2,15 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import { request } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import axios from "axios";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHttpApp, type HttpApp } from "../../src/httpApp";
 import { paperlessTokenVerifier } from "../../src/httpAuth";
+import { buildMinimalPdf } from "./setup/document";
 import { seed } from "./setup/seed";
 
 const BASE_URL = process.env.PAPERLESS_E2E_URL ?? "http://localhost:8001";
@@ -143,6 +146,48 @@ describe("HTTP mode (e2e) — per-client Paperless tokens", () => {
     const other = await fetch(url, { method: "POST", headers: headers(`Token ${noPermToken}`, sessionId), body: listTags });
     assert.equal(other.status, 404);
     assert.deepEqual(await other.json(), { error: "Unknown session" });
+  });
+
+  test("the returned curl command uploads a file too big for a tool call, unchanged, then a new version of it", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upload-link-"));
+    try {
+      const title = `upload-link-e2e-${Date.now()}`;
+      // Padding after the PDF, then its trailer again, so readers find it at the end.
+      const pdf = buildMinimalPdf(title);
+      const trailer = pdf.subarray(pdf.lastIndexOf("startxref"));
+      const big = Buffer.concat([pdf, Buffer.from(`\n%${"x".repeat(5 * 1024 * 1024)}\n`), trailer]);
+      const send = async (tool: string, args: Record<string, unknown>, name: string, bytes: Buffer) => {
+        const file = path.join(dir, name);
+        await fs.writeFile(file, bytes);
+        const { body } = await callTool(`Bearer ${adminToken}`, tool, { filename: name, poll: true, poll_timeout_seconds: 180, ...args });
+        assert.equal(body.result.isError, undefined, JSON.stringify(body));
+        const { command } = JSON.parse(body.result.content[0].text);
+        const { stdout } = await promisify(execFile)("sh", ["-c", command.replace("<path to the file>", file)]);
+        return JSON.parse(stdout);
+      };
+
+      const posted = await send("post_document", { title }, "big.pdf", big);
+      assert.equal(posted.status, "success", JSON.stringify(posted));
+      const headers = { Authorization: `Token ${adminToken}` };
+      const doc = `${BASE_URL}/api/documents/${posted.document_id}`;
+      assert.equal((await axios.get(`${doc}/`, { headers })).data.title, title);
+      const stored = await axios.get(`${doc}/download/?original=true`, { headers, responseType: "arraybuffer" });
+      assert.ok(Buffer.from(stored.data).equals(big), "the stored original must match the file byte for byte");
+
+      const version = await send("upload_document_version", { id: posted.document_id, version_label: "signed" }, "v2.pdf", buildMinimalPdf(`${title}-v2`));
+      assert.equal(version.status, "success", JSON.stringify(version));
+      assert.ok(version.version_id);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Paperless's refusal of a linked upload reaches curl", async () => {
+    const { body } = await callTool(`Token ${noPermToken}`, "post_document", { filename: "a.pdf" });
+    const { upload_url } = JSON.parse(body.result.content[0].text);
+    const res = await fetch(upload_url, { method: "PUT", body: buildMinimalPdf("no-permission") as unknown as string });
+    assert.equal(res.status, 422);
+    assert.match((await res.json()).error, /HTTP 403/);
   });
 
   test("a server file path is refused even for an admin", async () => {

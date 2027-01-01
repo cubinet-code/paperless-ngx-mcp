@@ -8,10 +8,12 @@ import type { Profile } from "./profiles";
 import { createTokenAuth, type TokenVerdict } from "./httpAuth";
 import { createLegacySessions } from "./httpSessions";
 import { createServer } from "./server";
+import { MAX_FILE_BYTES } from "./tools/utils/fileInput";
+import { createUploadLinks } from "./uploadLinks";
 
 /**
- * Largest request body accepted. Over HTTP a file can only travel as base64
- * inside the JSON body, so this also caps uploads (about 3 MB of file).
+ * Largest MCP request body accepted. It also caps files sent as base64 in a
+ * tool call (about 3 MB); upload links take larger ones.
  */
 export const DEFAULT_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -35,6 +37,8 @@ export interface HttpAppOptions {
   /** Paperless base URL; per-request clients are built against it. */
   baseUrl: string;
   publicUrl: string | undefined;
+  /** The URL clients use for `/mcp`, for upload links. Unset: taken from each request. */
+  mcpPublicUrl?: string;
   /** Hostnames accepted in the Host header (DNS-rebinding protection). */
   allowedHosts: string[];
   /** Hostnames accepted in an Origin header; requests without one pass. */
@@ -45,6 +49,10 @@ export interface HttpAppOptions {
   /** Which tools are registered. Defaults to `full`. */
   profile?: Profile;
   maxRequestBodyBytes?: number;
+  /** Largest file an upload link takes. */
+  maxUploadBytes?: number;
+  /** How long an unused upload link works. */
+  uploadLinkTtlMs?: number;
 }
 
 export interface HttpApp {
@@ -59,17 +67,23 @@ export interface HttpApp {
  * its own MCP server and Paperless client. A 2025-era `initialize` opens a
  * session bound to its token, so approval prompts can reach that client; other
  * 2025-era requests without a session id are served statelessly.
+ * `PUT /mcp/uploads/:id` takes the file for a one-time upload link; the link
+ * itself is the credential there.
  */
 export function createHttpApp({
   baseUrl,
   publicUrl,
+  mcpPublicUrl,
   allowedHosts,
   allowedOrigins,
   auth,
   approval = "ask",
   profile = "full",
   maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
+  maxUploadBytes = MAX_FILE_BYTES,
+  uploadLinkTtlMs,
 }: HttpAppOptions): HttpApp {
+  const uploadLinks = createUploadLinks({ mcpPublicUrl, maxBytes: maxUploadBytes, ttlMs: uploadLinkTtlMs });
   const factory = (authInfo: AuthInfo | undefined) => {
     let api: PaperlessAPI;
     let tokenHash: string | undefined;
@@ -83,7 +97,12 @@ export function createHttpApp({
       api = new PaperlessAPI(baseUrl, authInfo.token);
       tokenHash = hash;
     }
-    return createServer(api, publicUrl, { fileInput: { mode: "http" }, approval, tokenHash, profile });
+    return createServer(api, publicUrl, {
+      fileInput: { mode: "http", createUploadLink: (ctx, send) => uploadLinks.create(tokenHash ?? "", ctx, send) },
+      approval,
+      tokenHash,
+      profile,
+    });
   };
   const onerror = (error: Error) => console.error("MCP HTTP error:", error.message);
   const modern = createMcpHandler((ctx) => factory(ctx.authInfo), {
@@ -133,9 +152,12 @@ export function createHttpApp({
     void node(req, res);
   });
 
+  app.put("/mcp/uploads/:id", uploadLinks.handler);
+
   return {
     app,
     shutdown: async () => {
+      uploadLinks.close();
       await Promise.all([modern.close(), sessions.close()]);
     },
   };

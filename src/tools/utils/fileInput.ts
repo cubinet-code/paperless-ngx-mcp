@@ -1,20 +1,28 @@
+import type { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import type { BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod";
 
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
-/** Largest file a tool reads from disk. */
+/** Largest file a tool reads from disk or takes through an upload link. */
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 /**
  * Where a tool's `file` argument may come from.
  * - `http`: the client is remote, so only base64 content is accepted: a remote
- *   client must never name files on the server.
+ *   client must never name files on the server. With `createUploadLink`, a
+ *   call without a file gets a one-time link to send the file to instead.
  * - `local` (stdio): base64, or an absolute path inside `fileRoot`. Without a
  *   `fileRoot`, paths are refused.
  */
-export type FileInputPolicy = { mode: "http" } | { mode: "local"; fileRoot?: string };
+export type FileInputPolicy =
+  | { mode: "http"; createUploadLink?: (ctx: ServerContext, send: SendFile) => CallToolResult }
+  | { mode: "local"; fileRoot?: string };
+
+/** Uploads a file to Paperless and returns the tool's answer as JSON text. */
+export type SendFile = (file: Buffer) => Promise<string>;
 
 /** A refusal or read failure of a tool's file argument; its text may name local paths. */
 export class FileInputError extends Error {}
@@ -47,6 +55,26 @@ export const FILE_INPUT_DESCRIPTION =
   FILE_ROOT_SETTING +
   ": an absolute path to a file inside that folder, which the server reads from its own disk. Paths are refused over HTTP and when no folder is set.";
 
+const UPLOAD_LINK_DESCRIPTION =
+  "Leave this out to upload a file from the user's machine: the tool then returns a one-time link and a curl command that sends the file there directly. Use that whenever you can run commands where the file is. Only for small files (up to about 50 KB), or when you can't run commands: the file as base64-encoded content. File paths are refused.";
+
+/** The `file` parameter of an upload tool: optional where a link can stand in for it. */
+export const fileInputField = (policy: FileInputPolicy) =>
+  policy.mode === "http" && policy.createUploadLink
+    ? z.string().optional().describe(UPLOAD_LINK_DESCRIPTION)
+    : z.string().describe(FILE_INPUT_DESCRIPTION);
+
+/** Runs an upload tool: sends its file, or answers with a link when there is none. */
+export async function uploadFile(
+  file: string | undefined,
+  policy: FileInputPolicy,
+  ctx: ServerContext,
+  send: SendFile
+): Promise<CallToolResult> {
+  if (!file && policy.mode === "http" && policy.createUploadLink) return policy.createUploadLink(ctx, send);
+  return { content: [{ type: "text", text: await send(await readFileInput(file ?? "", policy)) }] };
+}
+
 /** true when `target` lies strictly inside `root` (compared by path segment). */
 export function isInside(root: string, target: string): boolean {
   const rel = path.relative(root, target);
@@ -64,7 +92,10 @@ export async function readFileInput(
   }
   if (policy.mode === "http") {
     throw new FileInputError(
-      "File paths are not accepted over HTTP: a remote client can't name files on the server. Send the file as base64-encoded content."
+      "File paths are not accepted over HTTP: a remote client can't name files on the server. " +
+        (policy.createUploadLink
+          ? "Call this tool again without `file` to get a one-time link to send the file to."
+          : "Send the file as base64-encoded content.")
     );
   }
   if (!policy.fileRoot) {

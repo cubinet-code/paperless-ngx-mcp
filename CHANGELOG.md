@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Upload files over HTTP without passing them through the model. `post_document` and `upload_document_version`, called over HTTP without `file`, return a one-time upload link and a `curl` command; the file goes straight to the server, up to 100 MiB instead of about 3 MB. The response is the tool's normal result, including `poll`. A link works once, expires after 10 minutes, and uploads with the metadata and the Paperless token of the call that made it.
+- `PAPERLESS_MCP_PUBLIC_URL` / `--mcpPublicUrl` (HTTP only): the URL clients use for this server, for proxies that change the path or the host name. Most setups don't need it.
+
+### Changed
+
+- Over HTTP, the `file` description says base64 is only for small files, and the error for a file path points to the upload link. Nothing changes in stdio mode, including Claude Desktop.
+
+### Fixed
+
+- When Paperless refuses an upload, `post_document` now passes on its reason (e.g. an unsupported file type) instead of only "Request failed with status code 400".
+
 ## [3.6.1] — 2026-12-14
 
 ### Fixed
